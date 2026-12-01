@@ -51,9 +51,9 @@ fun NexaCutApp() {
     var videoDuration by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
 
-    val player = remember(context) { ExoPlayer.Builder(context).build() }
-    DisposableEffect(player) {
-        onDispose { player.release() }
+    val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer.release() }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -70,25 +70,25 @@ fun NexaCutApp() {
         }
     }
 
-    LaunchedEffect(player, selectedVideo) {
+    LaunchedEffect(exoPlayer, selectedVideo) {
         if (selectedVideo != null) {
-            player.setMediaItem(MediaItem.fromUri(selectedVideo!!))
-            player.prepare()
-            player.pause()
+            exoPlayer.setMediaItem(MediaItem.fromUri(selectedVideo!!))
+            exoPlayer.prepare()
+            exoPlayer.pause()
         } else {
-            player.stop()
-            player.clearMediaItems()
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
         }
         currentPosition = 0L
         videoDuration = 0L
         isPlaying = false
     }
 
-    LaunchedEffect(player) {
+    LaunchedEffect(exoPlayer) {
         while (true) {
-            currentPosition = player.currentPosition.coerceAtLeast(0L)
-            videoDuration = player.duration.takeIf { it > 0L } ?: 0L
-            isPlaying = player.isPlaying
+            currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+            videoDuration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+            isPlaying = exoPlayer.isPlaying
             delay(250)
         }
     }
@@ -140,12 +140,12 @@ fun NexaCutApp() {
                         modifier = Modifier.fillMaxSize(),
                         factory = { viewContext ->
                             PlayerView(viewContext).apply {
-                                player = this@NexaCutApp.player
+                                exoPlayer = this@NexaCutApp.exoPlayer
                                 useController = false
                                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                             }
                         },
-                        update = { it.player = player }
+                        update = { it.exoPlayer = exoPlayer }
                     )
                 }
             }
@@ -155,13 +155,13 @@ fun NexaCutApp() {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 IconButton(
                     onClick = {
-                        if (player.isPlaying) {
-                            player.pause()
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
                         } else {
-                            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
-                            player.play()
+                            if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0L)
+                            exoPlayer.play()
                         }
-                        isPlaying = player.isPlaying
+                        isPlaying = exoPlayer.isPlaying
                     },
                     enabled = selectedVideo != null,
                     modifier = Modifier.size(42.dp)
@@ -179,7 +179,7 @@ fun NexaCutApp() {
                     onValueChange = { fraction ->
                         if (videoDuration > 0L) {
                             val position = (fraction * videoDuration).toLong()
-                            player.seekTo(position)
+                            exoPlayer.seekTo(position)
                             currentPosition = position
                         }
                     },

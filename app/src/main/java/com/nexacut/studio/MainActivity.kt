@@ -1,6 +1,7 @@
 package com.nexacut.studio
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Bundle
 import android.widget.Toast
 import androidx.core.view.WindowCompat
@@ -96,10 +97,16 @@ fun NexaCutApp() {
     var nextClipId by remember { mutableIntStateOf(2) }
     var trimRange by remember { mutableStateOf(0f..1f) }
     var notice by remember { mutableStateOf("Importa un video para comenzar a editar.") }
+    var selectedAudio by remember { mutableStateOf<Uri?>(null) }
+    var audioName by remember { mutableStateOf("") }
+    var audioDuration by remember { mutableLongStateOf(0L) }
+    var audioVolume by remember { mutableFloatStateOf(0.8f) }
+    var originalAudioMuted by remember { mutableStateOf(false) }
 
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
-    DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer.release() }
+    val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    DisposableEffect(exoPlayer, audioPlayer) {
+        onDispose { exoPlayer.release(); audioPlayer.release() }
     }
 
     fun mediaItems(source: Uri, sourceClips: List<VideoClip>): List<MediaItem> =
@@ -123,6 +130,21 @@ fun NexaCutApp() {
         exoPlayer.prepare()
         selectedClipIndex = safeIndex
         exoPlayer.pause()
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
+            selectedAudio = uri
+            audioName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else "Audio importado"
+            } ?: "Audio importado"
+            audioPlayer.setMediaItem(MediaItem.fromUri(uri))
+            audioPlayer.prepare()
+            audioPlayer.pause()
+            notice = "Audio añadido. Pulsa reproducir para escucharlo sincronizado."
+        }
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -157,7 +179,7 @@ fun NexaCutApp() {
         isPlaying = false
     }
 
-    LaunchedEffect(exoPlayer) {
+    LaunchedEffect(exoPlayer, audioPlayer, selectedAudio) {
         while (true) {
             val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
             videoDuration = duration
@@ -169,6 +191,18 @@ fun NexaCutApp() {
                 currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
             isPlaying = exoPlayer.isPlaying
+            if (selectedAudio != null && selectedVideo != null) {
+                val target = currentPosition.coerceAtLeast(0L)
+                val audioPosition = audioPlayer.currentPosition.coerceAtLeast(0L)
+                if (kotlin.math.abs(audioPosition - target) > 450L) {
+                    val limit = audioPlayer.duration.takeIf { it > 0L } ?: target
+                    audioPlayer.seekTo(target.coerceAtMost(limit))
+                }
+                audioPlayer.volume = audioVolume
+                if (exoPlayer.isPlaying && !audioPlayer.isPlaying && audioPlayer.playbackState != Player.STATE_ENDED) audioPlayer.play()
+                else if (!exoPlayer.isPlaying && audioPlayer.isPlaying) audioPlayer.pause()
+                audioDuration = audioPlayer.duration.takeIf { it > 0L } ?: 0L
+            } else audioPlayer.pause()
             delay(250)
         }
     }
@@ -246,10 +280,16 @@ fun NexaCutApp() {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 IconButton(
                     onClick = {
-                        if (exoPlayer.isPlaying) exoPlayer.pause()
+                        if (exoPlayer.isPlaying) { exoPlayer.pause(); audioPlayer.pause() }
                         else {
                             if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0L)
                             exoPlayer.play()
+                            if (selectedAudio != null) {
+                                val target = currentPosition.coerceAtLeast(0L)
+                                val limit = audioPlayer.duration.takeIf { it > 0L } ?: target
+                                audioPlayer.seekTo(target.coerceAtMost(limit))
+                                audioPlayer.play()
+                            }
                         }
                         isPlaying = exoPlayer.isPlaying
                     },
@@ -273,6 +313,10 @@ fun NexaCutApp() {
                                 selectedClipIndex = index
                             } else exoPlayer.seekTo(target)
                             currentPosition = target
+                            if (selectedAudio != null) {
+                                val limit = audioPlayer.duration.takeIf { it > 0L } ?: target
+                                audioPlayer.seekTo(target.coerceAtMost(limit))
+                            }
                         }
                     },
                     enabled = selectedVideo != null && videoDuration > 0L,
@@ -405,6 +449,50 @@ fun NexaCutApp() {
                 }
             }
 
+            Spacer(Modifier.height(9.dp))
+            Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("PISTA DE AUDIO", color = MutedColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }) {
+                        Icon(Icons.Default.LibraryMusic, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (selectedAudio == null) "Añadir música" else "Cambiar")
+                    }
+                }
+                if (selectedAudio == null) {
+                    Text("Añade música o una grabación para acompañar tu video.", color = MutedColor, fontSize = 11.sp)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AudioFile, null, tint = AccentColor)
+                        Spacer(Modifier.width(7.dp))
+                        Text(audioName, color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        IconButton(onClick = {
+                            audioPlayer.pause()
+                            audioPlayer.clearMediaItems()
+                            selectedAudio = null
+                            audioName = ""
+                            audioDuration = 0L
+                            notice = "Pista de audio eliminada."
+                        }) { Icon(Icons.Default.DeleteOutline, "Quitar audio", tint = MutedColor) }
+                    }
+                    Text("VOLUMEN DE MÚSICA", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.VolumeDown, null, tint = MutedColor)
+                        Slider(value = audioVolume, onValueChange = { audioVolume = it }, modifier = Modifier.weight(1f))
+                        Text("\${(audioVolume * 100).toInt()}%", color = Color.White, fontSize = 10.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = originalAudioMuted, onCheckedChange = {
+                            originalAudioMuted = it
+                            exoPlayer.volume = if (it) 0f else 1f
+                            notice = if (it) "Sonido original silenciado." else "Sonido original activado."
+                        })
+                        Text("Silenciar audio original del video", color = MutedColor, fontSize = 10.sp)
+                    }
+                    Text("Audio: \${formatTime(audioPlayer.currentPosition.coerceAtLeast(0L))} / \${formatTime(audioDuration)}", color = MutedColor, fontSize = 9.sp)
+                }
+            }
+
             Spacer(Modifier.height(7.dp))
             Text(notice, color = MutedColor, fontSize = 10.sp, maxLines = 2)
             Spacer(Modifier.height(8.dp))
@@ -418,6 +506,7 @@ fun NexaCutApp() {
                         onClick = {
                             selectedTool = tool
                             if (tool == "Medios") picker.launch(arrayOf("video/*"))
+                            else if (tool == "Audio") audioPicker.launch(arrayOf("audio/*"))
                             else notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
                         label = { Text(tool) }

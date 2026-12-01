@@ -13,6 +13,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -25,10 +28,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -103,6 +108,14 @@ fun NexaCutApp() {
     var audioDuration by remember { mutableLongStateOf(0L) }
     var audioVolume by remember { mutableFloatStateOf(0.8f) }
     var originalAudioMuted by remember { mutableStateOf(false) }
+    var overlayText by remember { mutableStateOf("") }
+    var textSize by remember { mutableFloatStateOf(30f) }
+    var textColor by remember { mutableStateOf(Color.White) }
+    var textShadow by remember { mutableStateOf(true) }
+    var textStartMs by remember { mutableLongStateOf(0L) }
+    var textEndMs by remember { mutableLongStateOf(5000L) }
+    var textOffsetX by remember { mutableFloatStateOf(24f) }
+    var textOffsetY by remember { mutableFloatStateOf(24f) }
 
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
@@ -276,6 +289,28 @@ fun NexaCutApp() {
                         },
                         update = { it.player = exoPlayer }
                     )
+                    if (overlayText.isNotBlank() && currentPosition in textStartMs..textEndMs) {
+                        Text(
+                            text = overlayText,
+                            color = textColor,
+                            fontSize = textSize.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                shadow = if (textShadow) Shadow(Color.Black, Offset(2f, 3f), 6f) else null
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .offset(x = textOffsetX.dp, y = textOffsetY.dp)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        textOffsetX = (textOffsetX + dragAmount.x / density).coerceIn(0f, 300f)
+                                        textOffsetY = (textOffsetY + dragAmount.y / density).coerceIn(0f, 180f)
+                                    }
+                                }
+                        )
+                    }
                 }
             }
 
@@ -498,6 +533,55 @@ fun NexaCutApp() {
                 }
             }
 
+            if (selectedTool == "Texto") {
+                Spacer(Modifier.height(9.dp))
+                Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
+                    Text("EDITOR DE TEXTO", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = overlayText,
+                        onValueChange = { overlayText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Escribe tu título o subtítulo…") },
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 3
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("TAMAÑO · ${textSize.toInt()} sp", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = textSize, onValueChange = { textSize = it }, valueRange = 14f..56f)
+                    Text("COLOR", color = MutedColor, fontSize = 10.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(Color.White, Color(0xFFFFD54F), Color(0xFFFF5252), Color(0xFF69F0AE), Color(0xFF40C4FF)).forEach { color ->
+                            IconButton(onClick = { textColor = color }, modifier = Modifier.size(34.dp)) {
+                                Box(Modifier.size(23.dp).background(color, RoundedCornerShape(50)))
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = textShadow, onCheckedChange = { textShadow = it })
+                        Text("Sombra para mejorar la lectura", color = MutedColor, fontSize = 10.sp)
+                    }
+                    Text("APARICIÓN · ${formatTime(textStartMs)} – ${formatTime(textEndMs)}", color = MutedColor, fontSize = 10.sp)
+                    Slider(
+                        value = textStartMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()),
+                        onValueChange = { textStartMs = it.toLong().coerceAtMost(textEndMs) },
+                        valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(),
+                        enabled = videoDuration > 0L
+                    )
+                    Slider(
+                        value = textEndMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()),
+                        onValueChange = { textEndMs = it.toLong().coerceAtLeast(textStartMs) },
+                        valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(),
+                        enabled = videoDuration > 0L
+                    )
+                    Text("Arrastra el texto directamente sobre el video para cambiar su posición.", color = MutedColor, fontSize = 10.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { textOffsetX = 24f; textOffsetY = 24f }) { Text("Restablecer posición") }
+                        OutlinedButton(onClick = { overlayText = ""; notice = "Capa de texto eliminada." }) { Text("Eliminar texto") }
+                    }
+                }
+            }
             Spacer(Modifier.height(7.dp))
             Text(notice, color = MutedColor, fontSize = 10.sp, maxLines = 2)
             }
@@ -513,7 +597,7 @@ fun NexaCutApp() {
                             selectedTool = tool
                             if (tool == "Medios") picker.launch(arrayOf("video/*"))
                             else if (tool == "Audio") audioPicker.launch(arrayOf("audio/*"))
-                            else notice = "La herramienta $tool se incorporará en las próximas versiones."
+                            else if (tool != "Texto") notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
                         label = { Text(tool) }
                     )

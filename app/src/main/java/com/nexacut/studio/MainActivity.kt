@@ -140,12 +140,12 @@ fun NexaCutApp() {
                         modifier = Modifier.fillMaxSize(),
                         factory = { viewContext ->
                             PlayerView(viewContext).apply {
-                                exoPlayer = this@NexaCutApp.exoPlayer
+                                player = exoPlayer
                                 useController = false
                                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                             }
                         },
-                        update = { it.exoPlayer = exoPlayer }
+                        update = { it.player = exoPlayer }
                     )
                 }
             }

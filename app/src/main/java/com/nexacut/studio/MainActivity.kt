@@ -479,7 +479,7 @@ fun NexaCutApp() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.VolumeDown, null, tint = MutedColor)
                         Slider(value = audioVolume, onValueChange = { audioVolume = it }, modifier = Modifier.weight(1f))
-                        Text("\${(audioVolume * 100).toInt()}%", color = Color.White, fontSize = 10.sp)
+                        Text("${(audioVolume * 100).toInt()}%", color = Color.White, fontSize = 10.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = originalAudioMuted, onCheckedChange = {
@@ -489,7 +489,7 @@ fun NexaCutApp() {
                         })
                         Text("Silenciar audio original del video", color = MutedColor, fontSize = 10.sp)
                     }
-                    Text("Audio: \${formatTime(audioPlayer.currentPosition.coerceAtLeast(0L))} / \${formatTime(audioDuration)}", color = MutedColor, fontSize = 9.sp)
+                    Text("Audio: ${formatTime(audioPlayer.currentPosition.coerceAtLeast(0L))} / ${formatTime(audioDuration)}", color = MutedColor, fontSize = 9.sp)
                 }
             }
 

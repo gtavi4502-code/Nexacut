@@ -244,8 +244,10 @@ fun NexaCutApp() {
             }
 
             Spacer(Modifier.height(12.dp))
+            // La vista previa conserva una proporción 16:9 y no se encoge
+            // cuando se añaden pistas o paneles de edición.
             Box(
-                Modifier.fillMaxWidth().weight(1f).background(Color.Black, RoundedCornerShape(16.dp)),
+                Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (selectedVideo == null) {
@@ -325,6 +327,8 @@ fun NexaCutApp() {
                 Text(formatTime(videoDuration), color = MutedColor, fontSize = 11.sp)
             }
 
+            // El espacio de edición puede desplazarse sin mover ni tapar la vista previa.
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("LÍNEA DE TIEMPO", color = MutedColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text("${clips.size} clip(s)", color = AccentColor, fontSize = 11.sp)
@@ -495,6 +499,7 @@ fun NexaCutApp() {
 
             Spacer(Modifier.height(7.dp))
             Text(notice, color = MutedColor, fontSize = 10.sp, maxLines = 2)
+            }
             Spacer(Modifier.height(8.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

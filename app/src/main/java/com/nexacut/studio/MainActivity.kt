@@ -35,6 +35,8 @@ private val PanelColor = Color(0xFF151B27)
 private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
+private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,10 +52,38 @@ fun NexaCutApp() {
     var currentPosition by remember { mutableLongStateOf(0L) }
     var videoDuration by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
+    var clips by remember { mutableStateOf<List<VideoClip>>(emptyList()) }
+    var selectedClipIndex by remember { mutableIntStateOf(0) }
+    var nextClipId by remember { mutableIntStateOf(2) }
+    var trimRange by remember { mutableStateOf(0f..1f) }
+    var notice by remember { mutableStateOf("Importa un video para comenzar a editar.") }
 
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     DisposableEffect(exoPlayer) {
         onDispose { exoPlayer.release() }
+    }
+
+    fun mediaItems(source: Uri, sourceClips: List<VideoClip>): List<MediaItem> =
+        sourceClips.map { clip ->
+            MediaItem.Builder()
+                .setUri(source)
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.startMs)
+                        .setEndPositionMs(clip.endMs)
+                        .build()
+                )
+                .build()
+        }
+
+    fun loadPlaylist(sourceClips: List<VideoClip>, index: Int, positionInClip: Long = 0L) {
+        val uri = selectedVideo ?: return
+        if (sourceClips.isEmpty()) return
+        val safeIndex = index.coerceIn(sourceClips.indices)
+        exoPlayer.setMediaItems(mediaItems(uri, sourceClips), safeIndex, positionInClip.coerceAtLeast(0L))
+        exoPlayer.prepare()
+        selectedClipIndex = safeIndex
+        exoPlayer.pause()
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -63,10 +93,12 @@ fun NexaCutApp() {
                     uri,
                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: SecurityException) {
-                // Some document providers do not offer persistable permissions.
-            }
+            } catch (_: SecurityException) { }
             selectedVideo = uri
+            clips = emptyList()
+            selectedClipIndex = 0
+            nextClipId = 2
+            notice = "Video importado. Ya puedes dividirlo y recortarlo."
         }
     }
 
@@ -81,15 +113,40 @@ fun NexaCutApp() {
         }
         currentPosition = 0L
         videoDuration = 0L
+        clips = emptyList()
+        selectedClipIndex = 0
         isPlaying = false
     }
 
     LaunchedEffect(exoPlayer) {
         while (true) {
-            currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
-            videoDuration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+            val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+            videoDuration = duration
+            val activeIndex = exoPlayer.currentMediaItemIndex
+            if (clips.isNotEmpty() && activeIndex in clips.indices) {
+                selectedClipIndex = activeIndex
+                currentPosition = clips[activeIndex].startMs + exoPlayer.currentPosition.coerceAtLeast(0L)
+            } else {
+                currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+            }
             isPlaying = exoPlayer.isPlaying
             delay(250)
+        }
+    }
+
+    LaunchedEffect(videoDuration, selectedVideo) {
+        if (videoDuration > 0L && selectedVideo != null && clips.isEmpty()) {
+            clips = listOf(VideoClip(1, 0L, videoDuration))
+            selectedClipIndex = 0
+            trimRange = 0f..1f
+        }
+    }
+
+    LaunchedEffect(selectedClipIndex, clips, videoDuration) {
+        val clip = clips.getOrNull(selectedClipIndex)
+        if (clip != null && videoDuration > 0L) {
+            trimRange = (clip.startMs.toFloat() / videoDuration).coerceIn(0f, 1f)..
+                (clip.endMs.toFloat() / videoDuration).coerceIn(0f, 1f)
         }
     }
 
@@ -100,26 +157,22 @@ fun NexaCutApp() {
         onBackground = Color.White,
         onSurface = Color.White
     )) {
-        Column(
-            Modifier.fillMaxSize().background(CanvasColor).padding(14.dp)
-        ) {
+        Column(Modifier.fillMaxSize().background(CanvasColor).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text("NEXACUT", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
                     Text("Tu creatividad. Sin límites.", color = MutedColor, fontSize = 11.sp)
                 }
-                FilledTonalButton(onClick = { }) {
+                FilledTonalButton(onClick = { notice = "La exportación MP4 se añadirá en una próxima versión." }) {
                     Icon(Icons.Default.FileUpload, null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Exportar")
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
+            Spacer(Modifier.height(12.dp))
             Box(
-                Modifier.fillMaxWidth().weight(1f)
-                    .background(Color.Black, RoundedCornerShape(16.dp)),
+                Modifier.fillMaxWidth().weight(1f).background(Color.Black, RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (selectedVideo == null) {
@@ -150,14 +203,12 @@ fun NexaCutApp() {
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
+            Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 IconButton(
                     onClick = {
-                        if (exoPlayer.isPlaying) {
-                            exoPlayer.pause()
-                        } else {
+                        if (exoPlayer.isPlaying) exoPlayer.pause()
+                        else {
                             if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0L)
                             exoPlayer.play()
                         }
@@ -166,21 +217,23 @@ fun NexaCutApp() {
                     enabled = selectedVideo != null,
                     modifier = Modifier.size(42.dp)
                 ) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pausar" else "Reproducir",
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Reproducir o pausar",
                         tint = if (selectedVideo != null) AccentColor else MutedColor,
-                        modifier = Modifier.size(30.dp)
-                    )
+                        modifier = Modifier.size(30.dp))
                 }
                 Text(formatTime(currentPosition), color = Color.White, fontSize = 11.sp)
                 Slider(
                     value = if (videoDuration > 0L) (currentPosition.toFloat() / videoDuration).coerceIn(0f, 1f) else 0f,
                     onValueChange = { fraction ->
                         if (videoDuration > 0L) {
-                            val position = (fraction * videoDuration).toLong()
-                            exoPlayer.seekTo(position)
-                            currentPosition = position
+                            val target = (fraction * videoDuration).toLong()
+                            val index = clips.indexOfFirst { target >= it.startMs && target < it.endMs }
+                            if (index >= 0) {
+                                exoPlayer.seekTo(index, target - clips[index].startMs)
+                                selectedClipIndex = index
+                            } else exoPlayer.seekTo(target)
+                            currentPosition = target
                         }
                     },
                     enabled = selectedVideo != null && videoDuration > 0L,
@@ -191,18 +244,131 @@ fun NexaCutApp() {
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("LÍNEA DE TIEMPO", color = MutedColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${formatTime(currentPosition)} / ${formatTime(videoDuration)}", color = Color.White, fontSize = 11.sp)
+                Text("${clips.size} clip(s)", color = AccentColor, fontSize = 11.sp)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(7.dp))
             Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
-                TimelineLane("VIDEO", selectedVideo != null)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("VIDEO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(45.dp))
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        clips.forEachIndexed { index, clip ->
+                            FilterChip(
+                                selected = selectedClipIndex == index,
+                                onClick = {
+                                    selectedClipIndex = index
+                                    exoPlayer.seekTo(index, 0L)
+                                    exoPlayer.pause()
+                                },
+                                label = { Text("Clip ${index + 1} · ${formatTime(clip.endMs - clip.startMs)}", fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
-                TimelineLane("AUDIO", false)
-                Spacer(Modifier.height(8.dp))
-                TimelineLane("TEXTO", false)
+                Text("RECORTE DEL CLIP SELECCIONADO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                RangeSlider(
+                    value = trimRange,
+                    onValueChange = { trimRange = it },
+                    valueRange = 0f..1f,
+                    enabled = clips.isNotEmpty() && videoDuration > 0L
+                )
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text(formatTime((trimRange.start * videoDuration).toLong()), color = MutedColor, fontSize = 10.sp)
+                    Text(formatTime((trimRange.endInclusive * videoDuration).toLong()), color = MutedColor, fontSize = 10.sp)
+                }
+                Spacer(Modifier.height(7.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            val clip = clips.getOrNull(selectedClipIndex)
+                            if (clip != null) {
+                                val cut = currentPosition
+                                if (cut > clip.startMs + 300L && cut < clip.endMs - 300L) {
+                                    val updated = clips.toMutableList()
+                                    updated.removeAt(selectedClipIndex)
+                                    updated.add(selectedClipIndex, VideoClip(nextClipId, cut, clip.endMs))
+                                    updated.add(selectedClipIndex, VideoClip(clip.id, clip.startMs, cut))
+                                    clips = updated
+                                    nextClipId += 1
+                                    loadPlaylist(updated, selectedClipIndex, cut - clip.startMs)
+                                    notice = "Clip dividido en dos segmentos."
+                                } else notice = "Coloca el cabezal dentro del clip, no en los extremos."
+                            }
+                        },
+                        enabled = clips.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCut, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Dividir", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val clip = clips.getOrNull(selectedClipIndex)
+                            if (clip != null) {
+                                val start = (trimRange.start * videoDuration).toLong()
+                                val end = (trimRange.endInclusive * videoDuration).toLong()
+                                if (end - start >= 300L) {
+                                    val updated = clips.toMutableList()
+                                    updated[selectedClipIndex] = clip.copy(
+                                        startMs = start.coerceAtLeast(0L),
+                                        endMs = end.coerceAtMost(videoDuration)
+                                    )
+                                    clips = updated
+                                    loadPlaylist(updated, selectedClipIndex, 0L)
+                                    notice = "Recorte aplicado al clip seleccionado."
+                                } else notice = "El segmento debe durar al menos 0.3 segundos."
+                            }
+                        },
+                        enabled = clips.isNotEmpty() && videoDuration > 0L,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Check, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Aplicar", fontSize = 11.sp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            if (selectedClipIndex > 0) {
+                                val updated = clips.toMutableList()
+                                val item = updated.removeAt(selectedClipIndex)
+                                val newIndex = selectedClipIndex - 1
+                                updated.add(newIndex, item)
+                                clips = updated
+                                loadPlaylist(updated, newIndex)
+                                notice = "Clip movido hacia la izquierda."
+                            }
+                        },
+                        enabled = selectedClipIndex > 0,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Icon(Icons.Default.ArrowBack, null); Text("Mover", fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            if (selectedClipIndex < clips.lastIndex) {
+                                val updated = clips.toMutableList()
+                                val item = updated.removeAt(selectedClipIndex)
+                                val newIndex = selectedClipIndex + 1
+                                updated.add(newIndex, item)
+                                clips = updated
+                                loadPlaylist(updated, newIndex)
+                                notice = "Clip movido hacia la derecha."
+                            }
+                        },
+                        enabled = selectedClipIndex < clips.lastIndex,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) { Icon(Icons.Default.ArrowForward, null); Text("Mover", fontSize = 11.sp) }
+                }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(7.dp))
+            Text(notice, color = MutedColor, fontSize = 10.sp, maxLines = 2)
+            Spacer(Modifier.height(8.dp))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -213,39 +379,17 @@ fun NexaCutApp() {
                         onClick = {
                             selectedTool = tool
                             if (tool == "Medios") picker.launch(arrayOf("video/*"))
+                            else notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
                         label = { Text(tool) }
                     )
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Text("Herramienta: $selectedTool", color = MutedColor, fontSize = 11.sp)
         }
     }
 }
 
 private fun formatTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
-    return "%02d:%02d".format(minutes, seconds)
-}
-
-@Composable
-private fun TimelineLane(label: String, hasClip: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(label, color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(48.dp))
-        Box(
-            Modifier.weight(1f).height(36.dp)
-                .background(if (hasClip) Color(0xFF123B5B) else Color(0xFF202938), RoundedCornerShape(7.dp))
-                .padding(horizontal = 9.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Text(
-                if (hasClip) "Video · reproducción activa" else "Añade $label",
-                color = if (hasClip) Color(0xFF8BD0FF) else MutedColor,
-                fontSize = 10.sp
-            )
-        }
-    }
+    return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }

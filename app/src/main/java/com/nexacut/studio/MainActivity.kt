@@ -382,10 +382,14 @@ fun NexaCutApp() {
         isPlaying = false
     }
 
-    LaunchedEffect(exoPlayer, audioPlayer, selectedAudio) {
+    // Keep the original source duration stable. Once the playlist is split into
+    // clipped segments, ExoPlayer.duration reports only the active segment length.
+    LaunchedEffect(exoPlayer, audioPlayer, selectedAudio, clips) {
         while (true) {
             val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
-            videoDuration = duration
+            if (clips.isEmpty() && duration > 0L) {
+                videoDuration = duration
+            }
             val activeIndex = exoPlayer.currentMediaItemIndex
             if (clips.isNotEmpty() && activeIndex in clips.indices) {
                 selectedClipIndex = activeIndex

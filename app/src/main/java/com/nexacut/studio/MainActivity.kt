@@ -732,7 +732,7 @@ fun NexaCutApp() {
                                     Image(bitmap = image, contentDescription = previewLayer.label, contentScale = ContentScale.Fit, modifier = Modifier.align(Alignment.TopStart).offset(x = previewLayer.x.dp, y = previewLayer.y.dp).size(previewLayer.size.dp).graphicsLayer(rotationZ = previewLayer.rotation, alpha = previewLayer.opacity).pointerInput(layer.id) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
-                                            overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.copy(x = (item.x + dragAmount.x / density).coerceIn(0f, 320f), y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)) else item }
+                                            overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.editAtKeyframeTime(timelinePosition, { frame -> frame.copy(x = (frame.x + dragAmount.x / density).coerceIn(0f, 320f), y = (frame.y + dragAmount.y / density).coerceIn(0f, 190f)) }, { base -> base.copy(x = (base.x + dragAmount.x / density).coerceIn(0f, 320f), y = (base.y + dragAmount.y / density).coerceIn(0f, 190f)) }) else item }
                                         }
                                     })
                                 }

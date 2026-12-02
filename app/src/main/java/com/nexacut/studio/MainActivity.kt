@@ -96,7 +96,7 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
-private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false)
+private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L)
 
 class MainActivity : ComponentActivity() {
     private var lastBackPressTime = 0L
@@ -390,7 +390,8 @@ fun NexaCutApp() {
                 label = "Video superpuesto",
                 uri = uri,
                 endMs = minOf(videoDuration.takeIf { it > 0L } ?: duration, duration),
-                isVideo = true
+                isVideo = true,
+                sourceDurationMs = duration
             )
             overlayLayers = overlayLayers + layer
             selectedLayerId = layer.id
@@ -571,6 +572,7 @@ fun NexaCutApp() {
                                     context = context,
                                     videoUri = source,
                                     clips = clips,
+                                    overlayLayers = overlayLayers,
                                     audioUri = selectedAudio,
                                     muteOriginalAudio = originalAudioMuted,
                                     quality = exportQuality,
@@ -1208,6 +1210,18 @@ private fun OverlayVideoPreview(
     )
 }
 
+private class TimedBitmapOverlay(
+    private val bitmap: Bitmap,
+    private val startUs: Long,
+    private val endUs: Long,
+    private val activeSettings: OverlaySettings
+) : BitmapOverlay() {
+    private val hiddenSettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
+        if (presentationTimeUs in startUs..endUs) activeSettings else hiddenSettings
+}
+
 private fun formatTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
@@ -1220,6 +1234,7 @@ private object NexaCutExport {
         context: android.content.Context,
         videoUri: Uri,
         clips: List<VideoClip>,
+        overlayLayers: List<OverlayLayer>,
         audioUri: Uri?,
         muteOriginalAudio: Boolean,
         quality: Int,
@@ -1253,21 +1268,152 @@ private object NexaCutExport {
                 .build()
         }
         val tempFile = File(context.cacheDir, "nexacut_export_${System.currentTimeMillis()}.mp4")
-        // A single trimmed video without music uses Transformer’s direct-item path.
-        // This avoids building a Composition for the most common export case.
-        val composition = if (audioUri != null || videoItems.size > 1) {
-            val videoSequence = EditedMediaItemSequence.Builder(videoItems).build()
-            val sequences = mutableListOf(videoSequence)
-            if (audioUri != null) {
-                val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
-                    .setRemoveVideo(true)
+        val totalDurationMs = sourceClips.sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+
+        // Map each layer's source-time interval onto the edited timeline so cuts/deletions
+        // do not leave overlays floating over removed footage.
+        fun mappedRanges(startMs: Long, endMs: Long): List<Triple<Long, Long, Long>> {
+            val result = mutableListOf<Triple<Long, Long, Long>>()
+            var outputCursor = 0L
+            sourceClips.forEach { clip ->
+                val overlapStart = maxOf(startMs, clip.startMs)
+                val overlapEnd = minOf(endMs, clip.endMs)
+                if (overlapEnd > overlapStart) {
+                    result.add(
+                        Triple(
+                            outputCursor + overlapStart - clip.startMs,
+                            outputCursor + overlapEnd - clip.startMs,
+                            overlapStart - startMs
+                        )
+                    )
+                }
+                outputCursor += (clip.endMs - clip.startMs).coerceAtLeast(0L)
+            }
+            return result
+        }
+
+        // Still images and emoji stickers are composited into the exported frames.
+        val stillOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
+        overlayLayers.filter { !it.isVideo }.forEach { layer ->
+            val bitmap = if (layer.emoji != null) {
+                Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).also { output ->
+                    val canvas = Canvas(output)
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        textAlign = Paint.Align.CENTER
+                        textSize = 390f
+                        typeface = Typeface.DEFAULT
+                    }
+                    canvas.drawText(layer.emoji, 256f, 365f, paint)
+                }
+            } else {
+                try {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(layer.uri!!)?.use {
+                        BitmapFactory.decodeStream(it, null, bounds)
+                    }
+                    var sample = 1
+                    while (bounds.outWidth / sample > 1200 || bounds.outHeight / sample > 1200) sample *= 2
+                    val options = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    context.contentResolver.openInputStream(layer.uri)?.use {
+                        BitmapFactory.decodeStream(it, null, options)
+                    }
+                } catch (_: Exception) { null }
+            }
+            if (bitmap != null) {
+                val centerX = (((layer.x + layer.size / 2f) / 360f) * 2f - 1f).coerceIn(-1f, 1f)
+                val centerY = (1f - ((layer.y + layer.size / 2f) / 202f) * 2f).coerceIn(-1f, 1f)
+                val scale = (layer.size / 360f).coerceIn(0.03f, 0.9f)
+                val settings = StaticOverlaySettings.Builder()
+                    .setScale(scale, scale)
+                    .setOverlayFrameAnchor(0f, 0f)
+                    .setBackgroundFrameAnchor(centerX, centerY)
+                    .setRotationDegrees(layer.rotation)
                     .build()
-                val musicSequence = EditedMediaItemSequence.Builder(listOf(musicItem))
+                mappedRanges(layer.startMs, layer.endMs).forEach { range ->
+                    stillOverlays.add(
+                        TimedBitmapOverlay(bitmap, range.first * 1000L, range.second * 1000L, settings)
+                    )
+                }
+            }
+        }
+
+        val sequences = mutableListOf<EditedMediaItemSequence>()
+        sequences.add(EditedMediaItemSequence.Builder(videoItems).build())
+
+        // Every video overlay becomes its own synchronized video sequence (track).
+        val videoLayers = overlayLayers.filter { it.isVideo && it.uri != null }
+        videoLayers.forEach { layer ->
+            val effectiveEnd = minOf(layer.endMs, layer.startMs + layer.sourceDurationMs)
+            val ranges = mappedRanges(layer.startMs, effectiveEnd)
+            if (ranges.isNotEmpty()) {
+                val sequenceBuilder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+                var cursor = 0L
+                ranges.forEach { range ->
+                    val duration = (range.second - range.first).coerceAtLeast(0L)
+                    if (duration > 0L) {
+                        if (range.first > cursor) sequenceBuilder.addGap((range.first - cursor) * 1000L)
+                        val overlayMedia = MediaItem.Builder()
+                            .setUri(layer.uri!!)
+                            .setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    .setStartPositionMs(range.third)
+                                    .setEndPositionMs(range.third + duration)
+                                    .build()
+                            )
+                            .build()
+                        sequenceBuilder.addItem(
+                            EditedMediaItem.Builder(overlayMedia).setRemoveAudio(true).build()
+                        )
+                        cursor = range.second
+                    }
+                }
+                if (cursor < totalDurationMs) sequenceBuilder.addGap((totalDurationMs - cursor) * 1000L)
+                sequences.add(sequenceBuilder.build())
+            }
+        }
+
+        if (audioUri != null) {
+            val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
+                .setRemoveVideo(true)
+                .build()
+            sequences.add(
+                EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+                    .addItem(musicItem)
                     .setIsLooping(true)
                     .build()
-                sequences.add(musicSequence)
+            )
+        }
+
+        val hasVisualOverlays = stillOverlays.isNotEmpty()
+        val hasVideoOverlays = videoLayers.isNotEmpty()
+        val needsComposition = audioUri != null || videoItems.size > 1 || hasVisualOverlays || hasVideoOverlays
+        val composition = if (needsComposition) {
+            val builder = Composition.Builder(sequences)
+            if (hasVisualOverlays) {
+                builder.setEffects(Effects(emptyList(), listOf(OverlayEffect(stillOverlays))))
             }
-            Composition.Builder(sequences.first(), *sequences.drop(1).toTypedArray()).build()
+            if (hasVideoOverlays) {
+                builder.setVideoCompositorSettings(object : VideoCompositorSettings {
+                    override fun getOutputSize(inputSizes: MutableList<Size>): Size = inputSizes[0]
+                    override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+                        val layer = videoLayers.getOrNull(inputId - 1)
+                            ?: return StaticOverlaySettings.Builder().build()
+                        val centerX = (((layer.x + layer.size / 2f) / 360f) * 2f - 1f).coerceIn(-1f, 1f)
+                        val centerY = (1f - ((layer.y + layer.size / 2f) / 202f) * 2f).coerceIn(-1f, 1f)
+                        val scale = (layer.size / 360f).coerceIn(0.03f, 0.9f)
+                        return StaticOverlaySettings.Builder()
+                            .setScale(scale, scale)
+                            .setOverlayFrameAnchor(0f, 0f)
+                            .setBackgroundFrameAnchor(centerX, centerY)
+                            .setRotationDegrees(layer.rotation)
+                            .build()
+                    }
+                })
+            }
+            builder.build()
         } else null
         val handler = Handler(Looper.getMainLooper())
         var finished = false

@@ -287,6 +287,36 @@ fun NexaCutApp() {
         exoPlayer.pause()
     }
 
+    // Release preview decoders and their buffered frames before starting Transformer.
+    // Keeping the preview player decoding while exporting can exhaust the app's heap.
+    fun releasePreviewForExport() {
+        exoPlayer.pause()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        audioPlayer.pause()
+        audioPlayer.stop()
+        audioPlayer.clearMediaItems()
+    }
+
+    fun restorePreviewAfterExport(source: Uri) {
+        if (clips.isNotEmpty()) {
+            val safeIndex = selectedClipIndex.coerceIn(clips.indices)
+            val selected = clips[safeIndex]
+            val offset = (currentPosition - selected.startMs).coerceIn(0L, selected.endMs - selected.startMs)
+            exoPlayer.setMediaItems(mediaItems(source, clips), safeIndex, offset)
+        } else {
+            exoPlayer.setMediaItem(MediaItem.fromUri(source))
+        }
+        exoPlayer.prepare()
+        exoPlayer.pause()
+        val music = selectedAudio
+        if (music != null) {
+            audioPlayer.setMediaItem(MediaItem.fromUri(music))
+            audioPlayer.prepare()
+            audioPlayer.pause()
+        }
+    }
+
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
@@ -449,8 +479,10 @@ fun NexaCutApp() {
                                 notice = "Preparando exportación MP4…"
                                 context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
                                     .edit().putLong("export_started_at", System.currentTimeMillis()).commit()
-                                exoPlayer.pause()
-                                audioPlayer.pause()
+                                isPlaying = false
+                                releasePreviewForExport()
+                                // Let Android reclaim preview/thumbnail objects before encoder allocation.
+                                System.gc()
                                 NexaCutExport.start(
                                     context = context,
                                     videoUri = source,
@@ -463,6 +495,7 @@ fun NexaCutApp() {
                                         context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
                                             .edit().remove("export_started_at").apply()
                                         isExporting = false
+                                        restorePreviewAfterExport(source)
                                         exportProgress = 100
                                         notice = "Video exportado correctamente a la galería."
                                         Toast.makeText(context, "MP4 guardado en Movies/NexaCut", Toast.LENGTH_LONG).show()
@@ -471,6 +504,7 @@ fun NexaCutApp() {
                                         context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
                                             .edit().remove("export_started_at").apply()
                                         isExporting = false
+                                        restorePreviewAfterExport(source)
                                         notice = "Error al exportar: $message"
                                         Toast.makeText(context, "No se pudo exportar el video.", Toast.LENGTH_LONG).show()
                                     }
@@ -527,7 +561,17 @@ fun NexaCutApp() {
                                 })
                             } else if (layer.uri != null) {
                                 val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, layer.uri) {
-                                    value = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(layer.uri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }
+                                    value = withContext(Dispatchers.IO) {
+                                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        context.contentResolver.openInputStream(layer.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                                        var sample = 1
+                                        while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
+                                        val options = BitmapFactory.Options().apply {
+                                            inSampleSize = sample
+                                            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                                        }
+                                        context.contentResolver.openInputStream(layer.uri)?.use { BitmapFactory.decodeStream(it, null, options)?.asImageBitmap() }
+                                    }
                                 }
                                 bitmap?.let { image ->
                                     Image(bitmap = image, contentDescription = layer.label, contentScale = ContentScale.Fit, modifier = Modifier.align(Alignment.TopStart).offset(x = layer.x.dp, y = layer.y.dp).size(layer.size.dp).graphicsLayer(rotationZ = layer.rotation).pointerInput(layer.id) {

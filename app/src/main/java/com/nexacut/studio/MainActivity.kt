@@ -698,21 +698,51 @@ fun NexaCutApp() {
             }
             Spacer(Modifier.height(7.dp))
             Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("VIDEO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(45.dp))
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        clips.forEachIndexed { index, clip ->
-                            FilterChip(
-                                selected = selectedClipIndex == index,
+                Text("PISTAS INDIVIDUALES DE VIDEO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                clips.forEachIndexed { index, clip ->
+                    val clipLength = (clip.endMs - clip.startMs).coerceAtLeast(1L)
+                    val isSelected = selectedClipIndex == index
+                    val clipProgress = if (isSelected) {
+                        ((currentPosition - clip.startMs).toFloat() / clipLength.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(if (isSelected) Color(0xFF1D3045) else Color(0xFF101620), RoundedCornerShape(9.dp))
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
                                 onClick = {
                                     selectedClipIndex = index
                                     exoPlayer.seekTo(index, 0L)
                                     exoPlayer.pause()
+                                    currentPosition = clip.startMs
                                 },
-                                label = { Text("Clip ${index + 1} · ${formatTime(clip.endMs - clip.startMs)}", fontSize = 10.sp) }
-                            )
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                            ) {
+                                Text("Clip ${index + 1}", color = if (isSelected) AccentColor else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text("${formatTime(clip.startMs)} – ${formatTime(clip.endMs)}", color = MutedColor, fontSize = 9.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(formatTime(clipLength), color = if (isSelected) AccentColor else MutedColor, fontSize = 10.sp)
                         }
+                        Slider(
+                            value = clipProgress,
+                            onValueChange = { fraction ->
+                                selectedClipIndex = index
+                                val localPosition = (fraction * clipLength).toLong().coerceIn(0L, clipLength)
+                                exoPlayer.seekTo(index, localPosition)
+                                exoPlayer.pause()
+                                currentPosition = clip.startMs + localPosition
+                            },
+                            valueRange = 0f..1f,
+                            enabled = !isExporting,
+                            modifier = Modifier.fillMaxWidth().height(26.dp)
+                        )
                     }
+                    if (index < clips.lastIndex) Spacer(Modifier.height(5.dp))
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("RECORTE DEL CLIP SELECCIONADO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)

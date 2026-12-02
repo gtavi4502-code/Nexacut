@@ -476,6 +476,7 @@ fun NexaCutApp() {
     var projectName by remember { mutableStateOf("Mi proyecto") }
     var projectNameInput by remember { mutableStateOf("Mi proyecto") }
     var showProjectsDialog by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
     var showSaveProjectDialog by remember { mutableStateOf(false) }
     var savedProjects by remember { mutableStateOf(NexaCutProjectStore.list(context)) }
     var restoringProject by remember { mutableStateOf(false) }
@@ -981,24 +982,35 @@ fun NexaCutApp() {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text("NEXACUT", color = Color(0xFFF5F1E8), fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.4.sp)
+                        Text("NexaCut", color = Color(0xFFF5F1E8), fontSize = 25.sp, fontWeight = FontWeight.Black, letterSpacing = 0.5.sp, maxLines = 1)
                         Box(Modifier.size(6.dp).background(AccentColor, RoundedCornerShape(50)))
                     }
-                    Text("DARK PREMIUM  ·  VIDEO STUDIO", color = MutedColor, fontSize = 9.sp, letterSpacing = 1.25.sp, fontWeight = FontWeight.SemiBold)
+                    Text("DARK PREMIUM · VIDEO STUDIO", color = MutedColor, fontSize = 9.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(if (projectId.isBlank()) autoSaveLabel else "$projectName · $autoSaveLabel", color = MutedColor, fontSize = 9.sp, maxLines = 1)
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        OutlinedButton(onClick = { savedProjects = NexaCutProjectStore.list(context); showProjectsDialog = true }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)) {
-                            Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Proyectos", fontSize = 11.sp)
-                        }
-                        FilledTonalButton(onClick = { projectNameInput = if (projectId.isBlank()) "Mi proyecto" else projectName; showSaveProjectDialog = true }, enabled = selectedVideo != null && !isExporting, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)) {
-                            Icon(Icons.Default.Save, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Guardar", fontSize = 11.sp)
-                        }
-                        FilledTonalButton(onClick = { showExportDialog = true }, enabled = selectedVideo != null && !isExporting, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)) {
-                            Icon(Icons.Default.FileUpload, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Exportar", fontSize = 11.sp)
-                        }
+                Box {
+                    IconButton(onClick = { showHeaderMenu = true }, enabled = true) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Más opciones", tint = AccentColor, modifier = Modifier.size(27.dp))
                     }
-                    Text(if (projectId.isBlank()) autoSaveLabel else "$projectName · $autoSaveLabel", color = MutedColor, fontSize = 9.sp)
+                    DropdownMenu(expanded = showHeaderMenu, onDismissRequest = { showHeaderMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Proyectos") },
+                            leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
+                            onClick = { showHeaderMenu = false; savedProjects = NexaCutProjectStore.list(context); showProjectsDialog = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Guardar") },
+                            leadingIcon = { Icon(Icons.Default.Save, null) },
+                            enabled = selectedVideo != null && !isExporting,
+                            onClick = { showHeaderMenu = false; projectNameInput = if (projectId.isBlank()) "Mi proyecto" else projectName; showSaveProjectDialog = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Exportar") },
+                            leadingIcon = { Icon(Icons.Default.FileUpload, null) },
+                            enabled = selectedVideo != null && !isExporting,
+                            onClick = { showHeaderMenu = false; showExportDialog = true }
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -2048,7 +2060,7 @@ fun NexaCutApp() {
                 }
             }
             Spacer(Modifier.height(7.dp))
-            Text(notice, color = MutedColor, fontSize = 10.sp, maxLines = 2)
+            if (notice.isNotBlank()) Text(notice, color = MutedColor, fontSize = 10.sp, maxLines = 2)
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -2069,9 +2081,9 @@ fun NexaCutApp() {
                         selected = selectedTool == tool,
                         onClick = {
                             selectedTool = tool
+                            notice = ""
                             if (tool == "Medios") picker.launch(arrayOf("video/*"))
                             else if (tool == "Audio") audioPicker.launch(arrayOf("audio/*"))
-                            else if (tool != "Texto" && tool != "Capas" && tool != "Ajustar" && tool != "Efectos") notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
                         label = { Text(tool, fontSize = 10.sp, fontWeight = if (selectedTool == tool) FontWeight.Bold else FontWeight.Medium) },
                         leadingIcon = { Icon(toolIcon, null, modifier = Modifier.size(15.dp)) },

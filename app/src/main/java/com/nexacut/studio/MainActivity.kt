@@ -2,6 +2,9 @@ package com.nexacut.studio
 
 import android.net.Uri
 import android.app.ActivityManager
+import android.app.AlertDialog
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.app.ApplicationExitInfo
 import android.os.Build
 import android.content.ContentValues
@@ -125,7 +128,30 @@ class MainActivity : ComponentActivity() {
                 else -> "cierre del proceso (código ${previousExit.reason})"
             }
             val detail = previousExit.description?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
-            Toast.makeText(this, "Diagnóstico de NexaCut: $reason$detail", Toast.LENGTH_LONG).show()
+            val trace = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    previousExit.traceInputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                } else ""
+            } catch (_: Exception) { "" }
+            val diagnostic = buildString {
+                append("Diagnóstico de NexaCut: ").append(reason).append(detail)
+                if (trace.isNotBlank()) {
+                    append("\\n\\nDETALLE TÉCNICO:\\n")
+                    append(trace.take(7000))
+                } else {
+                    append("\\n\\nAndroid no proporcionó el registro técnico del cierre.")
+                }
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Diagnóstico de NexaCut")
+                .setMessage(diagnostic)
+                .setPositiveButton("Copiar diagnóstico") { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico NexaCut", diagnostic))
+                    Toast.makeText(this, "Diagnóstico copiado. Pégalo aquí en el chat.", Toast.LENGTH_LONG).show()
+                }
+                .setNegativeButton("Cerrar", null)
+                .show()
             prefs.edit().remove("export_started_at").apply()
         }
     }

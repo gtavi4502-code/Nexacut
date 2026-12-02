@@ -851,6 +851,9 @@ private object NexaCutExport {
         onSuccess: (Uri) -> Unit,
         onFailure: (String) -> Unit
     ) {
+        // Protect export preparation too: sequence/composition validation can throw
+        // before Transformer.start and must never crash the editor.
+        try {
         val validClips = clips.filter { it.endMs > it.startMs }
         val sourceClips = if (validClips.isEmpty()) listOf(VideoClip(0, 0L, 0L)) else validClips
         val width = if (quality >= 1080) 1920 else 1280
@@ -955,6 +958,9 @@ private object NexaCutExport {
             finished = true
             tempFile.delete()
             onFailure(error.localizedMessage ?: "No se pudo iniciar la exportación.")
+        }
+        } catch (error: Exception) {
+            onFailure(error.localizedMessage ?: "No se pudo preparar la exportación.")
         }
     }
 }

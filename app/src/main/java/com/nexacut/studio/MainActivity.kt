@@ -284,6 +284,20 @@ fun NexaCutApp() {
         preceding + (currentPosition - active.startMs).coerceIn(0L, (active.endMs - active.startMs).coerceAtLeast(0L))
     } else currentPosition.coerceIn(0L, timelineDuration)
 
+    // Convert source-time layer intervals into positions on the assembled edit timeline.
+    fun mapToTimelineRanges(startMs: Long, endMs: Long): List<Pair<Long, Long>> {
+        val ranges = mutableListOf<Pair<Long, Long>>()
+        var cursor = 0L
+        val sourceClips = clips.ifEmpty { if (videoDuration > 0L) listOf(VideoClip(0, 0L, videoDuration)) else emptyList() }
+        sourceClips.forEach { clip ->
+            val a = maxOf(startMs, clip.startMs)
+            val b = minOf(endMs, clip.endMs)
+            if (b > a) ranges.add((cursor + a - clip.startMs) to (cursor + b - clip.startMs))
+            cursor += (clip.endMs - clip.startMs).coerceAtLeast(0L)
+        }
+        return ranges
+    }
+
     val timelineScrollState = rememberScrollState()
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
@@ -842,6 +856,45 @@ fun NexaCutApp() {
                     Text(formatTime(timelineDuration), color = MutedColor, fontSize = 9.sp)
                 }
                 Spacer(Modifier.height(4.dp))
+
+                // Each overlay is displayed on its own aligned lane, like a multitrack editor.
+                overlayLayers.forEach { layer ->
+                    TimelineLayerTrack(
+                        label = layer.label,
+                        color = when {
+                            layer.isVideo -> Color(0xFF673AB7)
+                            layer.emoji != null -> Color(0xFFB7791F)
+                            else -> Color(0xFF247C83)
+                        },
+                        ranges = mapToTimelineRanges(layer.startMs, minOf(layer.endMs, if (layer.isVideo) layer.startMs + layer.sourceDurationMs else layer.endMs)),
+                        durationMs = timelineDuration,
+                        scrollState = timelineScrollState,
+                        selected = selectedLayerId == layer.id,
+                        onClick = { selectedLayerId = layer.id; selectedTool = "Capas" }
+                    )
+                }
+                if (overlayText.isNotBlank()) {
+                    TimelineLayerTrack(
+                        label = overlayText,
+                        color = Color(0xFFE3AD16),
+                        ranges = mapToTimelineRanges(textStartMs, textEndMs),
+                        durationMs = timelineDuration,
+                        scrollState = timelineScrollState,
+                        selected = selectedTool == "Texto",
+                        onClick = { selectedTool = "Texto" }
+                    )
+                }
+                if (selectedAudio != null) {
+                    TimelineLayerTrack(
+                        label = audioName.ifBlank { "Audio" },
+                        color = Color(0xFF287C58),
+                        ranges = listOf(0L to timelineDuration),
+                        durationMs = timelineDuration,
+                        scrollState = timelineScrollState,
+                        selected = false,
+                        onClick = { selectedTool = "Audio" }
+                    )
+                }
                 Text("RECORTE DEL CLIP SELECCIONADO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 RangeSlider(
                     value = trimRange,
@@ -1146,6 +1199,49 @@ fun NexaCutApp() {
     }
 }
 
+
+@Composable
+private fun TimelineLayerTrack(
+    label: String,
+    color: Color,
+    ranges: List<Pair<Long, Long>>,
+    durationMs: Long,
+    scrollState: androidx.compose.foundation.ScrollState,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    if (durationMs <= 0L || ranges.isEmpty()) return
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val minimumWidth = maxWidth
+        val scaledWidth = with(density) { (durationMs / 1000f * 24f).dp }
+        val trackWidth = if (scaledWidth > minimumWidth) scaledWidth else minimumWidth
+        Box(Modifier.fillMaxWidth().horizontalScroll(scrollState)) {
+            Box(Modifier.width(trackWidth).height(48.dp).padding(vertical = 3.dp)) {
+                ranges.forEach { range ->
+                    val start = range.first.coerceIn(0L, durationMs)
+                    val end = range.second.coerceIn(start, durationMs)
+                    if (end > start) {
+                        val left = trackWidth * (start.toFloat() / durationMs.toFloat())
+                        val width = (trackWidth * ((end - start).toFloat() / durationMs.toFloat())).coerceAtLeast(8.dp)
+                        Box(
+                            Modifier.offset(x = left).width(width).fillMaxHeight()
+                                .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else color.copy(alpha = 0.9f), RoundedCornerShape(5.dp))
+                                .background(color.copy(alpha = 0.88f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxSize().pointerInput(label, ranges, selected) {
+                    detectTapGestures { onClick() }
+                })
+            }
+        }
+    }
+}
 
 @Composable
 private fun ClipThumbnail(uri: Uri, timeMs: Long, modifier: Modifier = Modifier) {

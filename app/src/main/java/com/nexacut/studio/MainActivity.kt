@@ -101,6 +101,21 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
+
+private data class SavedProject(val id: String, val name: String, val updatedAt: Long)
+private object NexaCutProjectStore {
+    private fun directory(context: android.content.Context): File = File(context.filesDir, "nexacut_projects").apply { mkdirs() }
+    fun list(context: android.content.Context): List<SavedProject> =
+        directory(context).listFiles { file -> file.extension == "json" }?.mapNotNull { file ->
+            try { val j = org.json.JSONObject(file.readText()); SavedProject(j.optString("id", file.nameWithoutExtension), j.optString("name", "Proyecto"), j.optLong("updatedAt")) } catch (_: Exception) { null }
+        }?.sortedByDescending { it.updatedAt } ?: emptyList()
+    fun save(context: android.content.Context, id: String, name: String, payload: org.json.JSONObject) {
+        payload.put("id", id); payload.put("name", name); payload.put("updatedAt", System.currentTimeMillis())
+        File(directory(context), "$id.json").writeText(payload.toString())
+    }
+    fun read(context: android.content.Context, id: String): org.json.JSONObject? = try { org.json.JSONObject(File(directory(context), "$id.json").readText()) } catch (_: Exception) { null }
+    fun delete(context: android.content.Context, id: String) { File(directory(context), "$id.json").delete() }
+}
 private data class LayerKeyframe(val timeMs: Long, val x: Float, val y: Float, val size: Float, val rotation: Float, val opacity: Float)
 private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L, val chromaEnabled: Boolean = false, val chromaColor: Int = android.graphics.Color.GREEN, val chromaTolerance: Float = 0.22f, val chromaSoftness: Float = 0.08f, val opacity: Float = 1f, val keyframes: List<LayerKeyframe> = emptyList())
 
@@ -298,6 +313,14 @@ fun NexaCutApp() {
     var exportQuality by remember { mutableIntStateOf(1080) }
     var isExporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableIntStateOf(0) }
+    var projectId by remember { mutableStateOf("") }
+    var projectName by remember { mutableStateOf("Mi proyecto") }
+    var projectNameInput by remember { mutableStateOf("Mi proyecto") }
+    var showProjectsDialog by remember { mutableStateOf(false) }
+    var showSaveProjectDialog by remember { mutableStateOf(false) }
+    var savedProjects by remember { mutableStateOf(NexaCutProjectStore.list(context)) }
+    var restoringProject by remember { mutableStateOf(false) }
+    var autoSaveLabel by remember { mutableStateOf("Sin cambios guardados") }
 
     // Duration and playhead shown to the editor must use the assembled timeline,
     // not the original source video's timestamps (which remain on each clip).
@@ -460,6 +483,8 @@ fun NexaCutApp() {
                 )
             } catch (_: SecurityException) { }
             selectedVideo = uri
+            projectId = ""
+            projectName = "Mi proyecto"
             clips = emptyList()
             undoClips = null
             undoSelectedClipIndex = 0
@@ -478,10 +503,23 @@ fun NexaCutApp() {
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
         }
-        currentPosition = 0L
-        videoDuration = 0L
-        clips = emptyList()
-        selectedClipIndex = 0
+        if (restoringProject) {
+            if (clips.isNotEmpty() && selectedVideo != null) {
+                val restoreIndex = selectedClipIndex.coerceIn(0, clips.lastIndex)
+                val clip = clips[restoreIndex]
+                exoPlayer.setMediaItems(mediaItems(selectedVideo!!, clips), restoreIndex, (currentPosition - clip.startMs).coerceAtLeast(0L))
+                exoPlayer.prepare()
+            }
+            restoringProject = false
+        } else {
+            currentPosition = 0L
+            videoDuration = 0L
+            clips = emptyList()
+            selectedClipIndex = 0
+            overlayLayers = emptyList()
+            selectedAudio = null
+            audioName = ""
+        }
         isPlaying = false
     }
 
@@ -561,6 +599,93 @@ fun NexaCutApp() {
         }
     }
 
+
+    fun buildProjectJson(): org.json.JSONObject {
+        val json = org.json.JSONObject()
+        json.put("videoUri", selectedVideo?.toString() ?: "").put("audioUri", selectedAudio?.toString() ?: "")
+            .put("audioName", audioName).put("audioVolume", audioVolume.toDouble()).put("audioDuration", audioDuration)
+            .put("videoDuration", videoDuration).put("currentPosition", currentPosition).put("selectedClipIndex", selectedClipIndex)
+            .put("originalAudioMuted", originalAudioMuted).put("overlayText", overlayText).put("textSize", textSize.toDouble())
+            .put("textColor", textColor.value.toLong()).put("textShadow", textShadow).put("textStartMs", textStartMs)
+            .put("textEndMs", textEndMs).put("textOffsetX", textOffsetX.toDouble()).put("textOffsetY", textOffsetY.toDouble())
+            .put("nextClipId", nextClipId).put("nextLayerId", nextLayerId).put("selectedLayerId", selectedLayerId)
+        val clipArray = org.json.JSONArray()
+        clips.forEach { clipArray.put(org.json.JSONObject().put("id", clip.id).put("startMs", clip.startMs).put("endMs", clip.endMs)) }
+        json.put("clips", clipArray)
+        val layerArray = org.json.JSONArray()
+        overlayLayers.forEach { layer ->
+            val item = org.json.JSONObject().put("id", layer.id).put("label", layer.label).put("uri", layer.uri?.toString() ?: "")
+                .put("emoji", layer.emoji ?: "").put("x", layer.x.toDouble()).put("y", layer.y.toDouble()).put("size", layer.size.toDouble())
+                .put("rotation", layer.rotation.toDouble()).put("startMs", layer.startMs).put("endMs", layer.endMs).put("isVideo", layer.isVideo)
+                .put("sourceDurationMs", layer.sourceDurationMs).put("chromaEnabled", layer.chromaEnabled).put("chromaColor", layer.chromaColor)
+                .put("chromaTolerance", layer.chromaTolerance.toDouble()).put("chromaSoftness", layer.chromaSoftness.toDouble()).put("opacity", layer.opacity.toDouble())
+            val frames = org.json.JSONArray()
+            layer.keyframes.forEach { frame -> frames.put(org.json.JSONObject().put("timeMs", frame.timeMs).put("x", frame.x.toDouble()).put("y", frame.y.toDouble()).put("size", frame.size.toDouble()).put("rotation", frame.rotation.toDouble()).put("opacity", frame.opacity.toDouble())) }
+            item.put("keyframes", frames); layerArray.put(item)
+        }
+        json.put("overlayLayers", layerArray)
+        return json
+    }
+
+    fun saveCurrentProject(id: String = projectId, name: String = projectName) {
+        if (selectedVideo == null || id.isBlank()) return
+        try {
+            NexaCutProjectStore.save(context, id, name, buildProjectJson())
+            projectId = id; projectName = name; savedProjects = NexaCutProjectStore.list(context); autoSaveLabel = "Guardado"
+        } catch (_: Exception) { autoSaveLabel = "Error al guardar" }
+    }
+
+    fun openSavedProject(id: String) {
+        val json = NexaCutProjectStore.read(context, id) ?: run { notice = "No se pudo abrir este proyecto."; return }
+        try {
+            val videoString = json.optString("videoUri", "")
+            if (videoString.isBlank()) throw IllegalStateException("El proyecto no contiene video.")
+            val videoUri = Uri.parse(videoString); val audioString = json.optString("audioUri", "")
+            restoringProject = true; projectId = id; projectName = json.optString("name", "Proyecto")
+            videoDuration = json.optLong("videoDuration", 0L); currentPosition = json.optLong("currentPosition", 0L)
+            selectedClipIndex = json.optInt("selectedClipIndex", 0); audioName = json.optString("audioName", "")
+            audioVolume = json.optDouble("audioVolume", 0.8).toFloat(); audioDuration = json.optLong("audioDuration", 0L)
+            originalAudioMuted = json.optBoolean("originalAudioMuted", false); overlayText = json.optString("overlayText", "")
+            textSize = json.optDouble("textSize", 30.0).toFloat(); textColor = Color(json.optLong("textColor", Color.White.value.toLong()).toULong())
+            textShadow = json.optBoolean("textShadow", true); textStartMs = json.optLong("textStartMs", 0L); textEndMs = json.optLong("textEndMs", 5000L)
+            textOffsetX = json.optDouble("textOffsetX", 24.0).toFloat(); textOffsetY = json.optDouble("textOffsetY", 24.0).toFloat()
+            nextClipId = json.optInt("nextClipId", 2); nextLayerId = json.optInt("nextLayerId", 1); selectedLayerId = json.optInt("selectedLayerId", -1)
+            val clipArray = json.optJSONArray("clips") ?: org.json.JSONArray()
+            clips = (0 until clipArray.length()).mapNotNull { i -> clipArray.optJSONObject(i)?.let { VideoClip(it.optInt("id"), it.optLong("startMs"), it.optLong("endMs")) } }
+            val layerArray = json.optJSONArray("overlayLayers") ?: org.json.JSONArray()
+            overlayLayers = (0 until layerArray.length()).mapNotNull { i ->
+                val item = layerArray.optJSONObject(i) ?: return@mapNotNull null
+                val frameArray = item.optJSONArray("keyframes") ?: org.json.JSONArray()
+                val frames = (0 until frameArray.length()).mapNotNull { j -> frameArray.optJSONObject(j)?.let { frame ->
+                    LayerKeyframe(frame.optLong("timeMs"), frame.optDouble("x").toFloat(), frame.optDouble("y").toFloat(), frame.optDouble("size", 64.0).toFloat(), frame.optDouble("rotation").toFloat(), frame.optDouble("opacity", 1.0).toFloat())
+                } }
+                val uriString = item.optString("uri", ""); val emojiString = item.optString("emoji", "")
+                OverlayLayer(item.optInt("id"), item.optString("label", "Capa"), uri = uriString.takeIf { it.isNotBlank() }?.let { Uri.parse(it) },
+                    emoji = emojiString.takeIf { it.isNotBlank() }, x = item.optDouble("x", 90.0).toFloat(), y = item.optDouble("y", 70.0).toFloat(),
+                    size = item.optDouble("size", 64.0).toFloat(), rotation = item.optDouble("rotation").toFloat(), startMs = item.optLong("startMs"),
+                    endMs = item.optLong("endMs"), isVideo = item.optBoolean("isVideo"), sourceDurationMs = item.optLong("sourceDurationMs"),
+                    chromaEnabled = item.optBoolean("chromaEnabled"), chromaColor = item.optInt("chromaColor", android.graphics.Color.GREEN),
+                    chromaTolerance = item.optDouble("chromaTolerance", 0.22).toFloat(), chromaSoftness = item.optDouble("chromaSoftness", 0.08).toFloat(),
+                    opacity = item.optDouble("opacity", 1.0).toFloat(), keyframes = frames)
+            }
+            selectedVideo = videoUri
+            selectedAudio = audioString.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+            if (selectedAudio != null) { audioPlayer.setMediaItem(MediaItem.fromUri(selectedAudio!!)); audioPlayer.prepare(); audioPlayer.pause() }
+            else { audioPlayer.stop(); audioPlayer.clearMediaItems() }
+            showProjectsDialog = false; selectedTool = "Capas"; notice = "Proyecto «$projectName» abierto correctamente."
+        } catch (error: Exception) {
+            restoringProject = false; notice = "No se pudo restaurar el proyecto: ${error.localizedMessage ?: "archivo dañado"}"
+        }
+    }
+
+    LaunchedEffect(selectedVideo, clips, overlayLayers, selectedAudio, audioName, audioVolume, audioDuration, videoDuration,
+        currentPosition, selectedClipIndex, originalAudioMuted, overlayText, textSize, textColor, textShadow, textStartMs,
+        textEndMs, textOffsetX, textOffsetY, nextClipId, nextLayerId, selectedLayerId) {
+        if (selectedVideo != null && projectId.isNotBlank() && !restoringProject) {
+            autoSaveLabel = "Guardando…"; delay(850); saveCurrentProject()
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(
         background = CanvasColor,
         surface = PanelColor,
@@ -574,11 +699,57 @@ fun NexaCutApp() {
                     Text("NEXACUT", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
                     Text("Tu creatividad. Sin límites.", color = MutedColor, fontSize = 11.sp)
                 }
-                FilledTonalButton(onClick = { showExportDialog = true }, enabled = selectedVideo != null && !isExporting) {
-                    Icon(Icons.Default.FileUpload, null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isExporting) "Exportando…" else "Exportar")
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        OutlinedButton(onClick = { savedProjects = NexaCutProjectStore.list(context); showProjectsDialog = true }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)) {
+                            Icon(Icons.Default.FolderOpen, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Proyectos", fontSize = 11.sp)
+                        }
+                        FilledTonalButton(onClick = { projectNameInput = if (projectId.isBlank()) "Mi proyecto" else projectName; showSaveProjectDialog = true }, enabled = selectedVideo != null && !isExporting, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)) {
+                            Icon(Icons.Default.Save, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Guardar", fontSize = 11.sp)
+                        }
+                        FilledTonalButton(onClick = { showExportDialog = true }, enabled = selectedVideo != null && !isExporting, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)) {
+                            Icon(Icons.Default.FileUpload, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Exportar", fontSize = 11.sp)
+                        }
+                    }
+                    Text(if (projectId.isBlank()) autoSaveLabel else "$projectName · $autoSaveLabel", color = MutedColor, fontSize = 9.sp)
                 }
+            }
+
+
+            if (showSaveProjectDialog) {
+                AlertDialog(onDismissRequest = { showSaveProjectDialog = false }, title = { Text("Guardar proyecto") },
+                    text = { OutlinedTextField(value = projectNameInput, onValueChange = { projectNameInput = it }, singleLine = true, label = { Text("Nombre del proyecto") }) },
+                    confirmButton = { TextButton(onClick = {
+                        val cleanName = projectNameInput.trim().ifBlank { "Mi proyecto" }
+                        val id = projectId.ifBlank { "project_${System.currentTimeMillis()}" }
+                        saveCurrentProject(id, cleanName); showSaveProjectDialog = false
+                        notice = "Proyecto «$cleanName» guardado. El guardado automático está activado."
+                    }) { Text("Guardar") } },
+                    dismissButton = { TextButton(onClick = { showSaveProjectDialog = false }) { Text("Cancelar") } })
+            }
+
+            if (showProjectsDialog) {
+                AlertDialog(onDismissRequest = { showProjectsDialog = false }, title = { Text("Mis proyectos") },
+                    text = {
+                        Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (savedProjects.isEmpty()) Text("Todavía no hay proyectos guardados.", color = MutedColor)
+                            savedProjects.forEach { project ->
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(project.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text("Actualizado: " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(project.updatedAt)), color = MutedColor, fontSize = 10.sp)
+                                    }
+                                    TextButton(onClick = { openSavedProject(project.id) }) { Text("Abrir") }
+                                    IconButton(onClick = { NexaCutProjectStore.delete(context, project.id); savedProjects = NexaCutProjectStore.list(context) }) {
+                                        Icon(Icons.Default.DeleteOutline, "Eliminar proyecto", tint = Color(0xFFFF7777))
+                                    }
+                                }
+                                Divider(color = Color(0xFF303949))
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showProjectsDialog = false }) { Text("Cerrar") } },
+                    dismissButton = { TextButton(onClick = { showProjectsDialog = false; selectedVideo = null; projectId = ""; projectName = "Mi proyecto"; overlayLayers = emptyList(); clips = emptyList(); selectedAudio = null }) { Text("Nuevo proyecto") } })
             }
 
             if (showExportDialog) {

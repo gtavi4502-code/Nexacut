@@ -1238,13 +1238,19 @@ fun NexaCutApp() {
                             }
                         },
                         factory = { viewContext ->
-                            PlayerView(viewContext).apply {
-                                player = exoPlayer
-                                useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            AspectRatioFrameLayout(viewContext).apply {
+                                setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                                val texture = android.view.TextureView(viewContext)
+                                addView(texture, android.widget.FrameLayout.LayoutParams(
+                                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                                ))
+                                exoPlayer.setVideoTextureView(texture)
                             }
                         },
-                        update = { it.player = exoPlayer }
+                        update = { frame ->
+                            (frame.getChildAt(0) as? android.view.TextureView)?.let { exoPlayer.setVideoTextureView(it) }
+                        }
                     )
                     if (transitionWindow != null && transitionWindow.second > transitionWindow.first) {
                         val midpoint = (transitionWindow.first + transitionWindow.second) / 2f
@@ -2453,13 +2459,19 @@ private fun OverlayVideoPreview(
     AndroidView(
         modifier = modifier,
         factory = { viewContext ->
-            PlayerView(viewContext).apply {
-                this.player = player
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            AspectRatioFrameLayout(viewContext).apply {
+                setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                val texture = android.view.TextureView(viewContext)
+                addView(texture, android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+                player.setVideoTextureView(texture)
             }
         },
-        update = { it.player = player }
+        update = { frame ->
+            (frame.getChildAt(0) as? android.view.TextureView)?.let { player.setVideoTextureView(it) }
+        }
     )
 }
 

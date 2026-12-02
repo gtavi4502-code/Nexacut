@@ -2511,7 +2511,7 @@ private fun makeColorAdjustEffect(
     brightness: Float, contrast: Float, saturation: Float, temperature: Float, tint: Float,
     exposure: Float, shadows: Float, highlights: Float, sharpness: Float, fade: Float,
     vignette: Float, hue: Float, monochrome: Boolean
-): List<androidx.media3.common.Effect> {
+): List<GlEffect> {
     val changed = brightness != 0f || contrast != 0f || saturation != 0f || temperature != 0f ||
         tint != 0f || exposure != 0f || shadows != 0f || highlights != 0f || sharpness != 0f ||
         fade != 0f || vignette != 0f || hue != 0f || monochrome

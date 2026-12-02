@@ -2451,12 +2451,23 @@ private object NexaCutExport {
         extraAudioTracks.forEach { track ->
             val sequenceBuilder = EditedMediaItemSequence.Builder(emptyList())
             if (track.timelineStartMs > 0L) sequenceBuilder.addGap(track.timelineStartMs * 1000L)
-            val gainBuilder = DefaultGainProvider.Builder(track.volume)
-            if (track.fadeInMs > 0L) gainBuilder.addFadeAt(0L, track.fadeInMs * 1000L, DefaultGainProvider.FADE_IN_LINEAR)
-            if (track.fadeOutMs > 0L) gainBuilder.addFadeAt((track.durationMs - track.fadeOutMs).coerceAtLeast(0L) * 1000L, track.fadeOutMs * 1000L, DefaultGainProvider.FADE_OUT_LINEAR)
-            val clipMedia = MediaItem.Builder().setUri(track.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(track.sourceStartMs).setEndPositionMs(track.sourceStartMs + track.durationMs).build()).build()
-            val editedAudio = EditedMediaItem.Builder(clipMedia).setRemoveVideo(true).setEffects(Effects(listOf(GainProcessor(gainBuilder.build())), emptyList())).build()
-            sequenceBuilder.addItem(editedAudio)
+            val automationPoints = track.volumeKeyframes.map { it.offsetMs.coerceIn(0L, track.durationMs) }
+            val boundaries = (listOf(0L, track.durationMs) + automationPoints).distinct().sorted()
+            boundaries.zipWithNext().forEachIndexed { index, bounds ->
+                val segmentStart = bounds.first
+                val segmentEnd = bounds.second
+                val segmentDuration = (segmentEnd - segmentStart).coerceAtLeast(0L)
+                if (segmentDuration > 0L) {
+                    val segmentGain = track.volumeAt((segmentStart + segmentEnd) / 2L).coerceIn(0f, 1f)
+                    val gainBuilder = DefaultGainProvider.Builder(segmentGain)
+                    if (index == 0 && track.fadeInMs > 0L) gainBuilder.addFadeAt(0L, minOf(track.fadeInMs, segmentDuration) * 1000L, DefaultGainProvider.FADE_IN_LINEAR)
+                    if (index == boundaries.size - 2 && track.fadeOutMs > 0L) gainBuilder.addFadeAt((segmentDuration - minOf(track.fadeOutMs, segmentDuration)).coerceAtLeast(0L) * 1000L, minOf(track.fadeOutMs, segmentDuration) * 1000L, DefaultGainProvider.FADE_OUT_LINEAR)
+                    val clipStart = track.sourceStartMs + segmentStart
+                    val clipMedia = MediaItem.Builder().setUri(track.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clipStart).setEndPositionMs(clipStart + segmentDuration).build()).build()
+                    val editedAudio = EditedMediaItem.Builder(clipMedia).setRemoveVideo(true).setEffects(Effects(listOf(GainProcessor(gainBuilder.build())), emptyList())).build()
+                    sequenceBuilder.addItem(editedAudio)
+                }
+            }
             val trackEnd = track.timelineStartMs + track.durationMs
             if (trackEnd < totalDurationMs) sequenceBuilder.addGap((totalDurationMs - trackEnd) * 1000L)
             sequences.add(sequenceBuilder.build())

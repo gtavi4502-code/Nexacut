@@ -112,7 +112,82 @@ private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
 private data class ClipTransition(val leftClipId: Int, val rightClipId: Int, val type: String = "Fundido a negro", val durationMs: Long = 600L)
-private data class AudioTrackClip(val id: Int, val uri: Uri, val name: String, val timelineStartMs: Long, val sourceStartMs: Long, val durationMs: Long, val volume: Float = 0.8f, val fadeInMs: Long = 0L, val fadeOutMs: Long = 0L)
+private data class AudioTrackClip(val id: Int, val uri: Uri, val name: String, val timelineStartMs: Long, val sourceStartMs: Long, val durationMs: Long, val volume: Float = 0.8f, val fadeInMs: Long = 0L, val fadeOutMs: Long = 0L, val waveform: List<Float> = emptyList())
+
+
+private fun decodeAudioWaveform(context: android.content.Context, uri: Uri, barCount: Int = 72): List<Float> {
+    val extractor = android.media.MediaExtractor()
+    var codec: android.media.MediaCodec? = null
+    try {
+        extractor.setDataSource(context, uri, null)
+        val trackIndex = (0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: return emptyList()
+        val format = extractor.getTrackFormat(trackIndex)
+        val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: return emptyList()
+        extractor.selectTrack(trackIndex)
+        codec = android.media.MediaCodec.createDecoderByType(mime)
+        codec.configure(format, null, null, 0)
+        codec.start()
+        val blocks = mutableListOf<Float>()
+        var sum = 0.0
+        var count = 0
+        var inputDone = false
+        var outputDone = false
+        val info = android.media.MediaCodec.BufferInfo()
+        val started = System.currentTimeMillis()
+        while (!outputDone && System.currentTimeMillis() - started < 12000L && blocks.size < 4000) {
+            if (!inputDone) {
+                val inputIndex = codec.dequeueInputBuffer(10000)
+                if (inputIndex >= 0) {
+                    val input = codec.getInputBuffer(inputIndex)!!
+                    val size = extractor.readSampleData(input, 0)
+                    if (size < 0) {
+                        codec.queueInputBuffer(inputIndex, 0, 0, 0L, android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        codec.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            when (val outputIndex = codec.dequeueOutputBuffer(info, 10000)) {
+                android.media.MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                else -> if (outputIndex >= 0) {
+                    val output = codec.getOutputBuffer(outputIndex)
+                    if (output != null && info.size > 0) {
+                        output.position(info.offset)
+                        output.limit(info.offset + info.size)
+                        val pcm = output.slice().order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        while (pcm.remaining() >= 2) {
+                            val sample = pcm.short.toInt() / 32768.0
+                            sum += sample * sample
+                            count++
+                            if (count >= 2048) {
+                                blocks.add(kotlin.math.sqrt(sum / count).toFloat().coerceIn(0f, 1f))
+                                sum = 0.0; count = 0
+                            }
+                        }
+                    }
+                    if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                    codec.releaseOutputBuffer(outputIndex, false)
+                }
+            }
+        }
+        if (count > 0) blocks.add(kotlin.math.sqrt(sum / count).toFloat().coerceIn(0f, 1f))
+        if (blocks.isEmpty()) return emptyList()
+        return List(barCount) { index ->
+            val start = index * blocks.size / barCount
+            val end = maxOf(start + 1, (index + 1) * blocks.size / barCount).coerceAtMost(blocks.size)
+            blocks.subList(start, end).maxOrNull() ?: 0.04f
+        }
+    } catch (_: Exception) {
+        return emptyList()
+    } finally {
+        try { codec?.stop() } catch (_: Exception) { }
+        try { codec?.release() } catch (_: Exception) { }
+        try { extractor.release() } catch (_: Exception) { }
+    }
+}
 
 private data class SavedProject(val id: String, val name: String, val updatedAt: Long)
 private object NexaCutProjectStore {

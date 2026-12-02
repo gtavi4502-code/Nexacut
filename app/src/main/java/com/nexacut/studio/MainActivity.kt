@@ -110,11 +110,45 @@ private object NexaCutProjectStore {
             try { val j = org.json.JSONObject(file.readText()); SavedProject(j.optString("id", file.nameWithoutExtension), j.optString("name", "Proyecto"), j.optLong("updatedAt")) } catch (_: Exception) { null }
         }?.sortedByDescending { it.updatedAt } ?: emptyList()
     fun save(context: android.content.Context, id: String, name: String, payload: org.json.JSONObject) {
+        val dir = directory(context)
+        val target = File(dir, "$id.json")
+        val temp = File(dir, "$id.json.tmp")
+        val backup = File(dir, "$id.json.bak")
         payload.put("id", id); payload.put("name", name); payload.put("updatedAt", System.currentTimeMillis())
-        File(directory(context), "$id.json").writeText(payload.toString())
+        try {
+            java.io.FileOutputStream(temp).use { stream ->
+                stream.write(payload.toString().toByteArray(Charsets.UTF_8))
+                stream.fd.sync()
+            }
+            if (target.exists()) {
+                if (backup.exists()) backup.delete()
+                if (!target.renameTo(backup)) throw java.io.IOException("No se pudo proteger la versión anterior del proyecto.")
+            }
+            if (!temp.renameTo(target)) {
+                if (backup.exists() && !target.exists()) backup.renameTo(target)
+                throw java.io.IOException("No se pudo finalizar el guardado del proyecto.")
+            }
+            if (backup.exists()) backup.delete()
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
     }
-    fun read(context: android.content.Context, id: String): org.json.JSONObject? = try { org.json.JSONObject(File(directory(context), "$id.json").readText()) } catch (_: Exception) { null }
-    fun delete(context: android.content.Context, id: String) { File(directory(context), "$id.json").delete() }
+    fun read(context: android.content.Context, id: String): org.json.JSONObject? {
+        val dir = directory(context)
+        val primary = File(dir, "$id.json")
+        val backup = File(dir, "$id.json.bak")
+        for (candidate in listOf(primary, backup)) {
+            try {
+                if (candidate.exists()) return org.json.JSONObject(candidate.readText())
+            } catch (_: Exception) { }
+        }
+        return null
+    }
+    fun delete(context: android.content.Context, id: String) {
+        File(directory(context), "$id.json").delete()
+        File(directory(context), "$id.json.bak").delete()
+        File(directory(context), "$id.json.tmp").delete()
+    }
 }
 private data class LayerKeyframe(val timeMs: Long, val x: Float, val y: Float, val size: Float, val rotation: Float, val opacity: Float)
 private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L, val chromaEnabled: Boolean = false, val chromaColor: Int = android.graphics.Color.GREEN, val chromaTolerance: Float = 0.22f, val chromaSoftness: Float = 0.08f, val opacity: Float = 1f, val keyframes: List<LayerKeyframe> = emptyList())
@@ -647,6 +681,20 @@ fun NexaCutApp() {
             val videoString = json.optString("videoUri", "")
             if (videoString.isBlank()) throw IllegalStateException("El proyecto no contiene video.")
             val videoUri = Uri.parse(videoString); val audioString = json.optString("audioUri", "")
+            val mediaToCheck = mutableListOf<Pair<String, Uri>>()
+            mediaToCheck.add("video principal" to videoUri)
+            if (audioString.isNotBlank()) mediaToCheck.add("audio" to Uri.parse(audioString))
+            val storedLayers = json.optJSONArray("overlayLayers") ?: org.json.JSONArray()
+            for (i in 0 until storedLayers.length()) {
+                val item = storedLayers.optJSONObject(i) ?: continue
+                val uriText = item.optString("uri", "")
+                if (uriText.isNotBlank()) mediaToCheck.add(item.optString("label", "capa multimedia") to Uri.parse(uriText))
+            }
+            val unavailable = mediaToCheck.firstOrNull { (_, uri) ->
+                try { context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }
+                catch (_: Exception) { false }
+            }
+            if (unavailable != null) throw IllegalStateException("No se encuentra el archivo de ${unavailable.first}. Vuelve a importarlo desde el dispositivo.")
             restoringProject = true; projectId = id; projectName = json.optString("name", "Proyecto")
             videoDuration = json.optLong("videoDuration", 0L); currentPosition = json.optLong("currentPosition", 0L)
             selectedClipIndex = json.optInt("selectedClipIndex", 0); audioName = json.optString("audioName", "")

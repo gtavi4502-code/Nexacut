@@ -28,6 +28,9 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
+import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.common.OverlaySettings
@@ -359,6 +362,9 @@ fun NexaCutApp() {
     var showExportDialog by remember { mutableStateOf(false) }
     var exportQuality by remember { mutableIntStateOf(1080) }
     var exportBitrateMbps by remember { mutableIntStateOf(8) }
+    var colorBrightness by remember { mutableFloatStateOf(0f) }
+    var colorContrast by remember { mutableFloatStateOf(0f) }
+    var monochromeEnabled by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableIntStateOf(0) }
     var exportStartedAtMs by remember { mutableLongStateOf(0L) }
@@ -929,6 +935,9 @@ fun NexaCutApp() {
                                     muteOriginalAudio = originalAudioMuted,
                                     quality = exportQuality,
                                     bitrateMbps = exportBitrateMbps,
+                                    brightness = colorBrightness,
+                                    contrast = colorContrast,
+                                    monochrome = monochromeEnabled,
                                     onProgress = { exportProgress = it },
                                     onSuccess = { savedUri ->
                                         context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
@@ -1530,6 +1539,24 @@ fun NexaCutApp() {
                 }
             }
 
+            if (selectedTool == "Ajustar") {
+                Spacer(Modifier.height(9.dp))
+                Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("CORRECCIÓN DE COLOR", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Brillo · ${(colorBrightness * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = colorBrightness, onValueChange = { colorBrightness = it }, valueRange = -0.5f..0.5f, enabled = selectedVideo != null)
+                    Text("Contraste · ${(colorContrast * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = colorContrast, onValueChange = { colorContrast = it }, valueRange = -0.5f..0.5f, enabled = selectedVideo != null)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = monochromeEnabled, onCheckedChange = { monochromeEnabled = it }, enabled = selectedVideo != null)
+                        Text("Blanco y negro", color = Color.White, fontSize = 12.sp)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { colorBrightness = 0f; colorContrast = 0f; monochromeEnabled = false }) { Text("Restablecer") }
+                    }
+                    Text("Los ajustes se aplican al vídeo exportado. La vista previa en directo se añadirá en una siguiente fase.", color = MutedColor, fontSize = 10.sp)
+                }
+            }
+
             if (selectedTool == "Capas") {
                 Spacer(Modifier.height(9.dp))
                 Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
@@ -1685,7 +1712,7 @@ fun NexaCutApp() {
                             selectedTool = tool
                             if (tool == "Medios") picker.launch(arrayOf("video/*"))
                             else if (tool == "Audio") audioPicker.launch(arrayOf("audio/*"))
-                            else if (tool != "Texto" && tool != "Capas") notice = "La herramienta $tool se incorporará en las próximas versiones."
+                            else if (tool != "Texto" && tool != "Capas" && tool != "Ajustar") notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
                         label = { Text(tool) }
                     )
@@ -1898,6 +1925,9 @@ private object NexaCutExport {
         muteOriginalAudio: Boolean,
         quality: Int,
         bitrateMbps: Int,
+        brightness: Float,
+        contrast: Float,
+        monochrome: Boolean,
         onProgress: (Int) -> Unit,
         onSuccess: (Uri) -> Unit,
         onFailure: (String) -> Unit
@@ -1909,6 +1939,11 @@ private object NexaCutExport {
         val sourceClips = if (validClips.isEmpty()) listOf(VideoClip(0, 0L, 0L)) else validClips
         val width = if (quality >= 1080) 1920 else 1280
         val height = if (quality >= 1080) 1080 else 720
+        val colorEffects = buildList<GlEffect> {
+            if (brightness != 0f) add(Brightness(brightness.coerceIn(-1f, 1f)))
+            if (contrast != 0f) add(Contrast(contrast.coerceIn(-1f, 1f)))
+            if (monochrome) add(RgbFilter.createGrayscaleFilter())
+        }
         val videoItems = sourceClips.map { clip ->
             val mediaBuilder = MediaItem.Builder().setUri(videoUri)
             if (clip.endMs > clip.startMs) {
@@ -1924,7 +1959,7 @@ private object NexaCutExport {
             )
             EditedMediaItem.Builder(mediaBuilder.build())
                 .setRemoveAudio(muteOriginalAudio)
-                .setEffects(Effects(emptyList(), listOf(presentation)))
+                .setEffects(Effects(emptyList(), colorEffects + presentation))
                 .build()
         }
         val tempFile = File(context.cacheDir, "nexacut_export_${System.currentTimeMillis()}.mp4")

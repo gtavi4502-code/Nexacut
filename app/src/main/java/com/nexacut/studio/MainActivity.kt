@@ -469,6 +469,16 @@ fun NexaCutApp() {
     var colorBrightness by remember { mutableFloatStateOf(0f) }
     var colorContrast by remember { mutableFloatStateOf(0f) }
     var monochromeEnabled by remember { mutableStateOf(false) }
+    var saturation by remember { mutableFloatStateOf(0f) }
+    var temperature by remember { mutableFloatStateOf(0f) }
+    var tint by remember { mutableFloatStateOf(0f) }
+    var exposure by remember { mutableFloatStateOf(0f) }
+    var shadows by remember { mutableFloatStateOf(0f) }
+    var highlights by remember { mutableFloatStateOf(0f) }
+    var sharpness by remember { mutableFloatStateOf(0f) }
+    var fade by remember { mutableFloatStateOf(0f) }
+    var vignette by remember { mutableFloatStateOf(0f) }
+    var hue by remember { mutableFloatStateOf(0f) }
     var isExporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableIntStateOf(0) }
     var exportStartedAtMs by remember { mutableLongStateOf(0L) }
@@ -1874,13 +1884,36 @@ fun NexaCutApp() {
                     Slider(value = colorBrightness, onValueChange = { colorBrightness = it }, valueRange = -0.5f..0.5f, enabled = selectedVideo != null)
                     Text("Contraste · ${(colorContrast * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
                     Slider(value = colorContrast, onValueChange = { colorContrast = it }, valueRange = -0.5f..0.5f, enabled = selectedVideo != null)
+                    Text("Saturación · ${((saturation) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = saturation, onValueChange = { saturation = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Temperatura · ${((temperature) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = temperature, onValueChange = { temperature = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Tinte · ${((tint) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = tint, onValueChange = { tint = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Exposición · ${((exposure) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = exposure, onValueChange = { exposure = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Sombras · ${((shadows) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = shadows, onValueChange = { shadows = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Iluminaciones · ${((highlights) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = highlights, onValueChange = { highlights = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Nitidez · ${((sharpness) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = sharpness, onValueChange = { sharpness = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Desvanecer · ${((fade) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = fade, onValueChange = { fade = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Viñeta · ${((vignette) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = vignette, onValueChange = { vignette = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
+                    Text("Matiz · ${((hue) * 100).toInt()}", color = MutedColor, fontSize = 10.sp)
+                    Slider(value = hue, onValueChange = { hue = it }, valueRange = -1f..1f, enabled = selectedVideo != null)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = monochromeEnabled, onCheckedChange = { monochromeEnabled = it }, enabled = selectedVideo != null)
                         Text("Blanco y negro", color = Color.White, fontSize = 12.sp)
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { colorBrightness = 0f; colorContrast = 0f; monochromeEnabled = false }) { Text("Restablecer") }
+                        TextButton(onClick = {
+                            colorBrightness = 0f; colorContrast = 0f; monochromeEnabled = false
+                            saturation = 0f; temperature = 0f; tint = 0f; exposure = 0f; shadows = 0f; highlights = 0f; sharpness = 0f; fade = 0f; vignette = 0f; hue = 0f
+                        }) { Text("Restablecer") }
                     }
-                    Text("Los ajustes se aplican al vídeo exportado. La vista previa en directo se añadirá en una siguiente fase.", color = MutedColor, fontSize = 10.sp)
+                    Text("Los nuevos controles ya permiten modificar sus valores. Su procesamiento visual en la vista previa y exportación se integrará en la siguiente fase.", color = MutedColor, fontSize = 10.sp)
                 }
             }
 

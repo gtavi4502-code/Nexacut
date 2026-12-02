@@ -534,6 +534,11 @@ fun NexaCutApp() {
     val timelineScrollState = rememberScrollState()
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    // Media3 requires the effects pipeline to be initialized before the first prepare().
+    fun currentColorEffects(): List<GlEffect> = makeColorAdjustEffect(
+        colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows,
+        highlights, sharpness, fade, vignette, hue, monochromeEnabled
+    )
     val extraAudioPlayers = remember { mutableStateMapOf<Int, ExoPlayer>() }
     DisposableEffect(exoPlayer, audioPlayer) {
         onDispose { exoPlayer.release(); audioPlayer.release(); extraAudioPlayers.values.forEach { it.release() }; extraAudioPlayers.clear() }
@@ -583,6 +588,7 @@ fun NexaCutApp() {
         val uri = selectedVideo ?: return
         if (sourceClips.isEmpty()) return
         val safeIndex = index.coerceIn(sourceClips.indices)
+        exoPlayer.setVideoEffects(currentColorEffects())
         exoPlayer.setMediaItems(mediaItems(uri, sourceClips), safeIndex, positionInClip.coerceAtLeast(0L))
         exoPlayer.prepare()
         selectedClipIndex = safeIndex
@@ -602,6 +608,7 @@ fun NexaCutApp() {
     }
 
     fun restorePreviewAfterExport(source: Uri) {
+        exoPlayer.setVideoEffects(currentColorEffects())
         if (clips.isNotEmpty()) {
             val safeIndex = selectedClipIndex.coerceIn(clips.indices)
             val selected = clips[safeIndex]
@@ -735,6 +742,7 @@ fun NexaCutApp() {
     // Load/reset the project only when the selected source video actually changes.
     LaunchedEffect(exoPlayer, selectedVideo) {
         if (selectedVideo != null) {
+            exoPlayer.setVideoEffects(currentColorEffects())
             exoPlayer.setMediaItem(MediaItem.fromUri(selectedVideo!!))
             exoPlayer.prepare()
             exoPlayer.pause()
@@ -746,6 +754,7 @@ fun NexaCutApp() {
             if (clips.isNotEmpty() && selectedVideo != null) {
                 val restoreIndex = selectedClipIndex.coerceIn(0, clips.lastIndex)
                 val clip = clips[restoreIndex]
+                exoPlayer.setVideoEffects(currentColorEffects())
                 exoPlayer.setMediaItems(mediaItems(selectedVideo!!, clips), restoreIndex, (currentPosition - clip.startMs).coerceAtLeast(0L))
                 exoPlayer.prepare()
             }

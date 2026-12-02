@@ -1522,6 +1522,20 @@ fun NexaCutApp() {
                     Text(formatTime((trimRange.start * videoDuration).toLong()), color = MutedColor, fontSize = 10.sp)
                     Text(formatTime((trimRange.endInclusive * videoDuration).toLong()), color = MutedColor, fontSize = 10.sp)
                 }
+                val speedClip = clips.getOrNull(selectedClipIndex)
+                if (speedClip != null) {
+                    Text("VELOCIDAD DEL CLIP · ${String.format(Locale.US, "%.2f", speedClip.speed)}×", color = AccentColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Slider(value = speedClip.speed, onValueChange = { value ->
+                        val updated = clips.toMutableList()
+                        updated[selectedClipIndex] = speedClip.copy(speed = value)
+                        clips = updated
+                        exoPlayer.playbackParameters = PlaybackParameters(value)
+                    }, valueRange = 0.25f..3f)
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("0.25× cámara lenta", color = MutedColor, fontSize = 9.sp)
+                        Text("3× rápido", color = MutedColor, fontSize = 9.sp)
+                    }
+                }
                 Spacer(Modifier.height(7.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
@@ -1750,7 +1764,10 @@ fun NexaCutApp() {
                                     detectDragGestures { change, dragAmount ->
                                         change.consume()
                                         val delta = (dragAmount.x / size.width.coerceAtLeast(1) * track.durationMs).toLong()
-                                        extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs + delta).coerceIn(0L, timelineDuration)) else it }
+                                        val proposed = (track.timelineStartMs + delta).coerceIn(0L, timelineDuration)
+                                        val nearestBeat = audioBeatMarkers.minByOrNull { kotlin.math.abs(it - proposed) }
+                                        val snapped = if (nearestBeat != null && kotlin.math.abs(nearestBeat - proposed) <= 140L) nearestBeat else proposed
+                                        extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = snapped) else it }
                                     }
                                 }) {
                                 val values = track.waveform
@@ -1800,8 +1817,21 @@ fun NexaCutApp() {
                                 }) { Text("Dividir", fontSize = 9.sp) }
                             }
                             if (selected) {
-                                Text("VOLUMEN · ${(track.volume * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
-                                Slider(value = track.volume, onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(volume = value) else it } }, valueRange = 0f..1f)
+                                val trackElapsed = (timelinePosition - track.timelineStartMs).coerceIn(0L, track.durationMs)
+                                val hasVolumeKeyframe = track.volumeKeyframes.any { kotlin.math.abs(it.offsetMs - trackElapsed) <= 80L }
+                                Text("VOLUMEN · ${(track.volumeAt(trackElapsed) * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
+                                Slider(value = track.volumeAt(trackElapsed), onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { item -> if (item.id == track.id) item.copy(volume = value) else item } }, valueRange = 0f..1f)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(onClick = {
+                                        val frame = AudioVolumeKeyframe(trackElapsed, track.volume)
+                                        extraAudioTracks = extraAudioTracks.map { item -> if (item.id == track.id) item.copy(volumeKeyframes = (item.volumeKeyframes.filterNot { kotlin.math.abs(it.offsetMs - trackElapsed) <= 80L } + frame).sortedBy { it.offsetMs }) else item }
+                                        notice = "Punto de volumen guardado en ${formatTime(timelinePosition)}."
+                                    }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Añadir punto", fontSize = 9.sp) }
+                                    OutlinedButton(onClick = {
+                                        extraAudioTracks = extraAudioTracks.map { item -> if (item.id == track.id) item.copy(volumeKeyframes = item.volumeKeyframes.filterNot { kotlin.math.abs(it.offsetMs - trackElapsed) <= 80L }) else item }
+                                    }, enabled = hasVolumeKeyframe, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Quitar punto", fontSize = 9.sp) }
+                                }
+                                Text("AUTOMATIZACIÓN · ${track.volumeKeyframes.size} puntos · interpolación suave en vista previa", color = Color(0xFFB58BFF), fontSize = 9.sp)
                                 Text("FUNDIDO ENTRADA · ${formatTime(track.fadeInMs)}", color = MutedColor, fontSize = 9.sp)
                                 Slider(value = track.fadeInMs.toFloat(), onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(fadeInMs = value.toLong().coerceAtMost(it.durationMs / 2)) else it } }, valueRange = 0f..minOf(track.durationMs / 2, 5000L).toFloat())
                                 Text("FUNDIDO SALIDA · ${formatTime(track.fadeOutMs)}", color = MutedColor, fontSize = 9.sp)

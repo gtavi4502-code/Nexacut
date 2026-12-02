@@ -89,6 +89,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -330,6 +332,8 @@ fun NexaCutApp() {
     var audioName by remember { mutableStateOf("") }
     var audioDuration by remember { mutableLongStateOf(0L) }
     var audioVolume by remember { mutableFloatStateOf(0.8f) }
+    var musicSpeed by remember { mutableFloatStateOf(1f) }
+    var musicPitch by remember { mutableFloatStateOf(1f) }
     var originalAudioMuted by remember { mutableStateOf(false) }
     var overlayText by remember { mutableStateOf("") }
     var textSize by remember { mutableFloatStateOf(30f) }
@@ -609,6 +613,7 @@ fun NexaCutApp() {
                     audioPlayer.seekTo(target.coerceAtMost(limit))
                 }
                 audioPlayer.volume = audioVolume
+                audioPlayer.playbackParameters = PlaybackParameters(musicSpeed, musicPitch)
                 if (exoPlayer.isPlaying && !audioPlayer.isPlaying && audioPlayer.playbackState != Player.STATE_ENDED) audioPlayer.play()
                 else if (!exoPlayer.isPlaying && audioPlayer.isPlaying) audioPlayer.pause()
                 audioDuration = audioPlayer.duration.takeIf { it > 0L } ?: 0L
@@ -638,6 +643,7 @@ fun NexaCutApp() {
         val json = org.json.JSONObject()
         json.put("videoUri", selectedVideo?.toString() ?: "").put("audioUri", selectedAudio?.toString() ?: "")
             .put("audioName", audioName).put("audioVolume", audioVolume.toDouble()).put("audioDuration", audioDuration)
+            .put("musicSpeed", musicSpeed.toDouble()).put("musicPitch", musicPitch.toDouble())
             .put("videoDuration", videoDuration).put("currentPosition", currentPosition).put("selectedClipIndex", selectedClipIndex)
             .put("originalAudioMuted", originalAudioMuted).put("overlayText", overlayText).put("textSize", textSize.toDouble())
             .put("textColor", textColor.value.toLong()).put("textShadow", textShadow).put("textStartMs", textStartMs)
@@ -699,6 +705,8 @@ fun NexaCutApp() {
             videoDuration = json.optLong("videoDuration", 0L); currentPosition = json.optLong("currentPosition", 0L)
             selectedClipIndex = json.optInt("selectedClipIndex", 0); audioName = json.optString("audioName", "")
             audioVolume = json.optDouble("audioVolume", 0.8).toFloat(); audioDuration = json.optLong("audioDuration", 0L)
+            musicSpeed = json.optDouble("musicSpeed", 1.0).toFloat().coerceIn(0.5f, 2f)
+            musicPitch = json.optDouble("musicPitch", 1.0).toFloat().coerceIn(0.5f, 2f)
             originalAudioMuted = json.optBoolean("originalAudioMuted", false); overlayText = json.optString("overlayText", "")
             textSize = json.optDouble("textSize", 30.0).toFloat(); textColor = Color(json.optLong("textColor", Color.White.value.toLong()).toULong())
             textShadow = json.optBoolean("textShadow", true); textStartMs = json.optLong("textStartMs", 0L); textEndMs = json.optLong("textEndMs", 5000L)
@@ -733,7 +741,7 @@ fun NexaCutApp() {
     }
 
     LaunchedEffect(selectedVideo, clips, overlayLayers, selectedAudio, audioName, audioVolume, audioDuration, videoDuration,
-        currentPosition, selectedClipIndex, originalAudioMuted, overlayText, textSize, textColor, textShadow, textStartMs,
+        currentPosition, selectedClipIndex, originalAudioMuted, musicSpeed, musicPitch, overlayText, textSize, textColor, textShadow, textStartMs,
         textEndMs, textOffsetX, textOffsetY, nextClipId, nextLayerId, selectedLayerId) {
         if (selectedVideo != null && projectId.isNotBlank() && !restoringProject) {
             autoSaveLabel = "Guardando…"; delay(850); saveCurrentProject()
@@ -849,6 +857,8 @@ fun NexaCutApp() {
                                     clips = clips,
                                     overlayLayers = overlayLayers,
                                     audioUri = selectedAudio,
+                                     musicSpeed = musicSpeed,
+                                     musicPitch = musicPitch,
                                     muteOriginalAudio = originalAudioMuted,
                                     quality = exportQuality,
                                     onProgress = { exportProgress = it },
@@ -1390,6 +1400,11 @@ fun NexaCutApp() {
                         Slider(value = audioVolume, onValueChange = { audioVolume = it }, modifier = Modifier.weight(1f))
                         Text("${(audioVolume * 100).toInt()}%", color = Color.White, fontSize = 10.sp)
                     }
+                    Text("VELOCIDAD DE MÚSICA · ${String.format(Locale.US, "%.2f", musicSpeed)}×", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Slider(value = musicSpeed, onValueChange = { musicSpeed = it }, valueRange = 0.5f..2f)
+                    Text("TONO · ${String.format(Locale.US, "%.2f", musicPitch)}×", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Slider(value = musicPitch, onValueChange = { musicPitch = it }, valueRange = 0.5f..2f)
+                    Text("La velocidad y el tono se aplican a la previsualización y al MP4 exportado.", color = MutedColor, fontSize = 9.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = originalAudioMuted, onCheckedChange = {
                             originalAudioMuted = it
@@ -1764,6 +1779,8 @@ private object NexaCutExport {
         clips: List<VideoClip>,
         overlayLayers: List<OverlayLayer>,
         audioUri: Uri?,
+        musicSpeed: Float,
+        musicPitch: Float,
         muteOriginalAudio: Boolean,
         quality: Int,
         onProgress: (Int) -> Unit,
@@ -1912,8 +1929,13 @@ private object NexaCutExport {
         }
 
         if (audioUri != null) {
+            val sonicProcessor = SonicAudioProcessor().apply {
+                setSpeed(musicSpeed)
+                setPitch(musicPitch)
+            }
             val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
                 .setRemoveVideo(true)
+                .setEffects(Effects(listOf(sonicProcessor), emptyList()))
                 .build()
             sequences.add(
                 EditedMediaItemSequence.Builder(emptyList())

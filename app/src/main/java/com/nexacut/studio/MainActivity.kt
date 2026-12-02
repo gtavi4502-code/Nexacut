@@ -2081,7 +2081,7 @@ fun NexaCutApp() {
                             selectedLeadingIconColor = Color(0xFF171512),
                             containerColor = Color(0xFF202024),
                             labelColor = Color(0xFFD5D0C7),
-                            leadingIconColor = MutedColor
+                            iconColor = MutedColor
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,

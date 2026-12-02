@@ -1490,7 +1490,7 @@ fun NexaCutApp() {
                                     if (timelinePosition > track.timelineStartMs && timelinePosition < track.timelineStartMs + track.durationMs) {
                                         val left = timelinePosition - track.timelineStartMs; val right = track.durationMs - left
                                         val first = track.copy(durationMs = left, fadeOutMs = minOf(track.fadeOutMs, left))
-                                        val second = track.copy(id = nextAudioTrackId, timelineStartMs = currentPosition, sourceStartMs = track.sourceStartMs + left, durationMs = right, fadeInMs = 0L)
+                                        val second = track.copy(id = nextAudioTrackId, timelineStartMs = timelinePosition, sourceStartMs = track.sourceStartMs + left, durationMs = right, fadeInMs = 0L)
                                         extraAudioTracks = extraAudioTracks.flatMap { if (it.id == track.id) listOf(first, second) else listOf(it) }; nextAudioTrackId++; selectedAudioTrackId = second.id
                                         val player = ExoPlayer.Builder(context).build(); player.setMediaItem(MediaItem.fromUri(track.uri)); player.prepare(); player.pause(); extraAudioPlayers[second.id] = player
                                     } else notice = "Coloca el cabezal dentro del fragmento para dividirlo."
@@ -2042,8 +2042,8 @@ private object NexaCutExport {
             val sequenceBuilder = EditedMediaItemSequence.Builder(emptyList())
             if (track.timelineStartMs > 0L) sequenceBuilder.addGap(track.timelineStartMs * 1000L)
             val gainBuilder = DefaultGainProvider.Builder(track.volume)
-            if (track.fadeInMs > 0L) gainBuilder.addFadeAt(0L, track.fadeInMs * 1000L, DefaultGainProvider.FadeProvider { index, duration -> (index.toFloat() / duration.toFloat()).coerceIn(0f, 1f) })
-            if (track.fadeOutMs > 0L) gainBuilder.addFadeAt((track.durationMs - track.fadeOutMs).coerceAtLeast(0L) * 1000L, track.fadeOutMs * 1000L, DefaultGainProvider.FadeProvider { index, duration -> (1f - index.toFloat() / duration.toFloat()).coerceIn(0f, 1f) })
+            if (track.fadeInMs > 0L) gainBuilder.addFadeAt(0L, track.fadeInMs * 1000L, DefaultGainProvider.FADE_IN_LINEAR)
+            if (track.fadeOutMs > 0L) gainBuilder.addFadeAt((track.durationMs - track.fadeOutMs).coerceAtLeast(0L) * 1000L, track.fadeOutMs * 1000L, DefaultGainProvider.FADE_OUT_LINEAR)
             val clipMedia = MediaItem.Builder().setUri(track.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(track.sourceStartMs).setEndPositionMs(track.sourceStartMs + track.durationMs).build()).build()
             val editedAudio = EditedMediaItem.Builder(clipMedia).setRemoveVideo(true).setEffects(Effects(listOf(GainProcessor(gainBuilder.build())), emptyList())).build()
             sequenceBuilder.addItem(editedAudio)

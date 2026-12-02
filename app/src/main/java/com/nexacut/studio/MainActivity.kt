@@ -25,6 +25,8 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
@@ -356,8 +358,10 @@ fun NexaCutApp() {
     var nextLayerId by remember { mutableIntStateOf(1) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportQuality by remember { mutableIntStateOf(1080) }
+    var exportBitrateMbps by remember { mutableIntStateOf(8) }
     var isExporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableIntStateOf(0) }
+    var exportStartedAtMs by remember { mutableLongStateOf(0L) }
     var projectId by remember { mutableStateOf("") }
     var projectName by remember { mutableStateOf("Mi proyecto") }
     var projectNameInput by remember { mutableStateOf("Mi proyecto") }
@@ -871,16 +875,29 @@ fun NexaCutApp() {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (isExporting) {
                                 LinearProgressIndicator(progress = { exportProgress / 100f }, modifier = Modifier.fillMaxWidth())
-                                Text("$exportProgress% · Mantén NexaCut abierto mientras se procesa.", color = MutedColor, fontSize = 12.sp)
+                                val elapsedSeconds = ((System.currentTimeMillis() - exportStartedAtMs) / 1000L).coerceAtLeast(0L)
+                                val remainingSeconds = if (exportProgress >= 5) (elapsedSeconds * (100 - exportProgress) / exportProgress).coerceAtLeast(0L) else null
+                                Text("$exportProgress% · Transcurrido: ${formatTime(elapsedSeconds * 1000L)}", color = MutedColor, fontSize = 12.sp)
+                                Text(if (remainingSeconds != null) "Tiempo restante aproximado: ${formatTime(remainingSeconds * 1000L)}" else "Calculando tiempo restante…", color = MutedColor, fontSize = 11.sp)
+                                Text("Mantén NexaCut abierto mientras se procesa.", color = MutedColor, fontSize = 11.sp)
                             } else {
                                 Text("Elige la resolución del archivo MP4.", color = MutedColor)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = exportQuality == 720, onClick = { exportQuality = 720 })
+                                    RadioButton(selected = exportQuality == 720, onClick = { exportQuality = 720; exportBitrateMbps = 5 })
                                     Text("HD · 720p")
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = exportQuality == 1080, onClick = { exportQuality = 1080 })
+                                    RadioButton(selected = exportQuality == 1080, onClick = { exportQuality = 1080; exportBitrateMbps = 8 })
                                     Text("Full HD · 1080p")
+                                }
+                                Text("Tasa de bits", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = exportBitrateMbps == 5, onClick = { exportBitrateMbps = 5 })
+                                    Text("5 Mbps", fontSize = 12.sp)
+                                    RadioButton(selected = exportBitrateMbps == 8, onClick = { exportBitrateMbps = 8 })
+                                    Text("8 Mbps", fontSize = 12.sp)
+                                    RadioButton(selected = exportBitrateMbps == 12, onClick = { exportBitrateMbps = 12 })
+                                    Text("12 Mbps", fontSize = 12.sp)
                                 }
                                 Text("Se exportarán los segmentos en su orden actual. La música añadida se incorporará como pista de fondo y puedes silenciar el audio original. Los textos e imágenes/stickers aún no se incrustan en esta primera fase.", color = MutedColor, fontSize = 11.sp)
                             }
@@ -893,6 +910,7 @@ fun NexaCutApp() {
                                 showExportDialog = false
                                 isExporting = true
                                 exportProgress = 0
+                                exportStartedAtMs = System.currentTimeMillis()
                                 notice = "Preparando exportación MP4…"
                                 context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
                                     .edit().putLong("export_started_at", System.currentTimeMillis()).commit()
@@ -911,6 +929,7 @@ fun NexaCutApp() {
                                      musicPitch = musicPitch,
                                     muteOriginalAudio = originalAudioMuted,
                                     quality = exportQuality,
+                                    bitrateMbps = exportBitrateMbps,
                                     onProgress = { exportProgress = it },
                                     onSuccess = { savedUri ->
                                         context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
@@ -1877,6 +1896,7 @@ private object NexaCutExport {
         extraAudioTracks: List<AudioTrackClip>,
         muteOriginalAudio: Boolean,
         quality: Int,
+        bitrateMbps: Int,
         onProgress: (Int) -> Unit,
         onSuccess: (Uri) -> Unit,
         onFailure: (String) -> Unit
@@ -2091,7 +2111,7 @@ private object NexaCutExport {
             override fun run() {
                 if (finished) return
                 if (transformer.getProgress(progressHolder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    onProgress(progressHolder.progress.coerceIn(0, 99))
+                    onProgress((progressHolder.progress * 0.95f).toInt().coerceIn(0, 94))
                 }
                 handler.postDelayed(this, 450L)
             }
@@ -2114,7 +2134,19 @@ private object NexaCutExport {
                         ?: throw IllegalStateException("Android no permitió crear el archivo de video.")
                     try {
                         context.contentResolver.openOutputStream(outputUri)?.use { output ->
-                            tempFile.inputStream().use { input -> input.copyTo(output) }
+                            tempFile.inputStream().buffered().use { input ->
+                                val buffer = ByteArray(256 * 1024)
+                                val totalBytes = tempFile.length().coerceAtLeast(1L)
+                                var copiedBytes = 0L
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                    copiedBytes += count
+                                    onProgress(95 + ((copiedBytes * 4L / totalBytes).toInt().coerceIn(0, 4)))
+                                }
+                                output.flush()
+                            }
                         } ?: throw IllegalStateException("No se pudo escribir el archivo MP4.")
                         if (android.os.Build.VERSION.SDK_INT >= 29) {
                             val publish = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
@@ -2141,7 +2173,15 @@ private object NexaCutExport {
             }
         }
         try {
+            val encoderFactory = DefaultEncoderFactory.Builder(context)
+                .setRequestedVideoEncoderSettings(
+                    VideoEncoderSettings.Builder()
+                        .setBitrate((bitrateMbps.coerceIn(4, 20)) * 1_000_000)
+                        .build()
+                )
+                .build()
             transformer = Transformer.Builder(context)
+                .setEncoderFactory(encoderFactory)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .addListener(listener)

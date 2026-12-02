@@ -377,6 +377,7 @@ fun NexaCutApp() {
         val active = clips[selectedClipIndex]
         preceding + (currentPosition - active.startMs).coerceIn(0L, (active.endMs - active.startMs).coerceAtLeast(0L))
     } else currentPosition.coerceIn(0L, timelineDuration)
+    val latestTimelinePosition by rememberUpdatedState(timelinePosition)
 
     // Convert source-time layer intervals into positions on the assembled edit timeline.
     fun sourceTimeAtTimelinePosition(positionMs: Long): Long {
@@ -643,12 +644,12 @@ fun NexaCutApp() {
             } else audioPlayer.pause()
             extraAudioTracks.forEach { track ->
                 val player = extraAudioPlayers[track.id]
-                val active = timelinePosition >= track.timelineStartMs && timelinePosition < track.timelineStartMs + track.durationMs
+                val active = latestTimelinePosition >= track.timelineStartMs && latestTimelinePosition < track.timelineStartMs + track.durationMs
                 if (player != null && active) {
-                    val expected = (track.sourceStartMs + timelinePosition - track.timelineStartMs).coerceAtLeast(0L)
+                    val expected = (track.sourceStartMs + latestTimelinePosition - track.timelineStartMs).coerceAtLeast(0L)
                     if (kotlin.math.abs(player.currentPosition - expected) > 350L) player.seekTo(expected)
-                    val elapsed = timelinePosition - track.timelineStartMs
-                    val remaining = track.timelineStartMs + track.durationMs - timelinePosition
+                    val elapsed = latestTimelinePosition - track.timelineStartMs
+                    val remaining = track.timelineStartMs + track.durationMs - latestTimelinePosition
                     val fadeInGain = if (track.fadeInMs > 0L) (elapsed.toFloat() / track.fadeInMs).coerceIn(0f, 1f) else 1f
                     val fadeOutGain = if (track.fadeOutMs > 0L) (remaining.toFloat() / track.fadeOutMs).coerceIn(0f, 1f) else 1f
                     player.volume = track.volume * minOf(fadeInGain, fadeOutGain)

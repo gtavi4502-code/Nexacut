@@ -13,6 +13,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +55,7 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
+private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L)
 
 class MainActivity : ComponentActivity() {
     private var lastBackPressTime = 0L
@@ -116,6 +124,9 @@ fun NexaCutApp() {
     var textEndMs by remember { mutableLongStateOf(5000L) }
     var textOffsetX by remember { mutableFloatStateOf(24f) }
     var textOffsetY by remember { mutableFloatStateOf(24f) }
+    var overlayLayers by remember { mutableStateOf<List<OverlayLayer>>(emptyList()) }
+    var selectedLayerId by remember { mutableIntStateOf(-1) }
+    var nextLayerId by remember { mutableIntStateOf(1) }
 
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
@@ -158,6 +169,22 @@ fun NexaCutApp() {
             audioPlayer.prepare()
             audioPlayer.pause()
             notice = "Audio añadido. Pulsa reproducir para escucharlo sincronizado."
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
+            val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else "Imagen"
+            } ?: "Imagen"
+            val layer = OverlayLayer(nextLayerId, name, uri = uri, endMs = videoDuration.takeIf { it > 0L } ?: 5000L)
+            overlayLayers = overlayLayers + layer
+            selectedLayerId = layer.id
+            nextLayerId++
+            selectedTool = "Capas"
+            notice = "Imagen añadida como nueva capa. Puedes moverla sobre el video."
         }
     }
 
@@ -289,6 +316,30 @@ fun NexaCutApp() {
                         },
                         update = { it.player = exoPlayer }
                     )
+                    overlayLayers.forEach { layer ->
+                        if (currentPosition in layer.startMs..layer.endMs) {
+                            if (layer.emoji != null) {
+                                Text(layer.emoji, fontSize = layer.size.sp, modifier = Modifier.align(Alignment.TopStart).offset(x = layer.x.dp, y = layer.y.dp).graphicsLayer(rotationZ = layer.rotation).pointerInput(layer.id) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.copy(x = (item.x + dragAmount.x / density).coerceIn(0f, 320f), y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)) else item }
+                                    }
+                                })
+                            } else if (layer.uri != null) {
+                                val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, layer.uri) {
+                                    value = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(layer.uri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() } }
+                                }
+                                bitmap?.let { image ->
+                                    Image(bitmap = image, contentDescription = layer.label, contentScale = ContentScale.Fit, modifier = Modifier.align(Alignment.TopStart).offset(x = layer.x.dp, y = layer.y.dp).size(layer.size.dp).graphicsLayer(rotationZ = layer.rotation).pointerInput(layer.id) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.copy(x = (item.x + dragAmount.x / density).coerceIn(0f, 320f), y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)) else item }
+                                        }
+                                    })
+                                }
+                            }
+                        }
+                    }
                     if (overlayText.isNotBlank() && currentPosition in textStartMs..textEndMs) {
                         Text(
                             text = overlayText,
@@ -533,6 +584,47 @@ fun NexaCutApp() {
                 }
             }
 
+            if (selectedTool == "Capas") {
+                Spacer(Modifier.height(9.dp))
+                Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
+                    Text("CAPAS Y STICKERS", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { imagePicker.launch(arrayOf("image/png", "image/jpeg", "image/webp")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Imagen", fontSize = 11.sp) }
+                        OutlinedButton(onClick = { val layer = OverlayLayer(nextLayerId, "Estrella", emoji = "⭐", endMs = videoDuration.takeIf { it > 0L } ?: 5000L); overlayLayers = overlayLayers + layer; selectedLayerId = layer.id; nextLayerId++ }, modifier = Modifier.weight(1f)) { Text("+ Sticker ⭐", fontSize = 11.sp) }
+                    }
+                    Text("STICKERS RÁPIDOS", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("🔥", "❤️", "😂", "✨", "💯", "🎯", "😎", "🎉", "💎", "👑").forEach { emoji ->
+                            FilledTonalButton(onClick = { val layer = OverlayLayer(nextLayerId, "Sticker " + emoji, emoji = emoji, endMs = videoDuration.takeIf { it > 0L } ?: 5000L); overlayLayers = overlayLayers + layer; selectedLayerId = layer.id; nextLayerId++ }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text(emoji, fontSize = 20.sp) }
+                        }
+                    }
+                    Text("ORDEN DE CAPAS", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    if (overlayLayers.isEmpty()) Text("Aún no hay capas. Añade una imagen o sticker.", color = MutedColor, fontSize = 11.sp)
+                    overlayLayers.forEach { layer ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            RadioButton(selected = selectedLayerId == layer.id, onClick = { selectedLayerId = layer.id })
+                            Text(layer.emoji ?: "▧", color = AccentColor, fontSize = 18.sp)
+                            Text(layer.label, color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { val list = overlayLayers.toMutableList(); val i = list.indexOfFirst { it.id == layer.id }; if (i > 0) { val item = list.removeAt(i); list.add(i - 1, item); overlayLayers = list } }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ArrowUpward, "Subir capa", tint = MutedColor) }
+                            IconButton(onClick = { val list = overlayLayers.toMutableList(); val i = list.indexOfFirst { it.id == layer.id }; if (i >= 0 && i < list.lastIndex) { val item = list.removeAt(i); list.add(i + 1, item); overlayLayers = list } }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ArrowDownward, "Bajar capa", tint = MutedColor) }
+                            IconButton(onClick = { overlayLayers = overlayLayers.filterNot { it.id == layer.id }; if (selectedLayerId == layer.id) selectedLayerId = -1 }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.DeleteOutline, "Eliminar capa", tint = Color(0xFFFF6B6B)) }
+                        }
+                    }
+                    val activeLayer = overlayLayers.firstOrNull { it.id == selectedLayerId }
+                    if (activeLayer != null) {
+                        Divider(color = Color(0xFF303949))
+                        Text("TAMAÑO · " + activeLayer.size.toInt() + " dp", color = MutedColor, fontSize = 10.sp)
+                        Slider(value = activeLayer.size, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(size = v) else it } }, valueRange = 24f..180f)
+                        Text("ROTACIÓN · " + activeLayer.rotation.toInt() + "°", color = MutedColor, fontSize = 10.sp)
+                        Slider(value = activeLayer.rotation, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(rotation = v) else it } }, valueRange = -180f..180f)
+                        Text("DURACIÓN · " + formatTime(activeLayer.startMs) + " – " + formatTime(activeLayer.endMs), color = MutedColor, fontSize = 10.sp)
+                        Slider(value = activeLayer.startMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()), onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(startMs = v.toLong().coerceAtMost(it.endMs)) else it } }, valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(), enabled = videoDuration > 0L)
+                        Slider(value = activeLayer.endMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()), onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(endMs = v.toLong().coerceAtLeast(it.startMs)) else it } }, valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(), enabled = videoDuration > 0L)
+                        Text("Arrastra el elemento en la vista previa para cambiar su posición.", color = MutedColor, fontSize = 10.sp)
+                    }
+                }
+            }
+
             if (selectedTool == "Texto") {
                 Spacer(Modifier.height(9.dp))
                 Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
@@ -597,7 +689,7 @@ fun NexaCutApp() {
                             selectedTool = tool
                             if (tool == "Medios") picker.launch(arrayOf("video/*"))
                             else if (tool == "Audio") audioPicker.launch(arrayOf("audio/*"))
-                            else if (tool != "Texto") notice = "La herramienta $tool se incorporará en las próximas versiones."
+                            else if (tool != "Texto" && tool != "Capas") notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
                         label = { Text(tool) }
                     )

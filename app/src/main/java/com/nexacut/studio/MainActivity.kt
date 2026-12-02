@@ -433,6 +433,8 @@ fun NexaCutApp() {
     var selectedClipIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var undoClips by remember { mutableStateOf<List<VideoClip>?>(null) }
     var undoSelectedClipIndex by remember { mutableIntStateOf(0) }
+    var undoHistory by remember { mutableStateOf<List<List<VideoClip>>>(emptyList()) }
+    var redoHistory by remember { mutableStateOf<List<List<VideoClip>>>(emptyList()) }
     var nextClipId by remember { mutableIntStateOf(2) }
     var notice by remember { mutableStateOf("Importa un video para comenzar a editar.") }
     var selectedAudio by remember { mutableStateOf<Uri?>(null) }
@@ -709,6 +711,8 @@ fun NexaCutApp() {
             projectName = "Mi proyecto"
             clips = emptyList()
             undoClips = null
+            undoHistory = emptyList()
+            redoHistory = emptyList()
             undoSelectedClipIndex = 0
             selectedClipIndex = 0
             nextClipId = 2
@@ -1575,6 +1579,8 @@ fun NexaCutApp() {
                             OutlinedButton(onClick = {
                                 val target = clips.getOrNull(selectedClipIndex)
                                 if (target != null) {
+                                    undoHistory = (undoHistory + listOf(clips.toList())).takeLast(100)
+                                    redoHistory = emptyList()
                                     undoClips = clips.toList()
                                     undoSelectedClipIndex = selectedClipIndex
                                     val updated = clips.toMutableList()
@@ -1749,23 +1755,47 @@ fun NexaCutApp() {
                     }
                     OutlinedButton(
                         onClick = {
-                            val previous = undoClips
+                            val previous = undoHistory.lastOrNull()
                             if (previous != null) {
-                                val restoreIndex = undoSelectedClipIndex.coerceIn(previous.indices)
+                                redoHistory = (redoHistory + listOf(clips.toList())).takeLast(100)
+                                undoHistory = undoHistory.dropLast(1)
+                                val restoreIndex = selectedClipIndex.coerceIn(0, (previous.size - 1).coerceAtLeast(0))
                                 clips = previous
                                 loadPlaylist(previous, restoreIndex, 0L)
                                 selectedClipIndex = restoreIndex
-                                undoClips = null
-                                notice = "Eliminación deshecha. Se restauró el segmento."
+                                undoClips = undoHistory.lastOrNull()
+                                notice = "Cambio deshecho."
                             }
                         },
-                        enabled = undoClips != null,
+                        enabled = undoHistory.isNotEmpty(),
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
                         Icon(Icons.Default.Undo, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Deshacer", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val next = redoHistory.lastOrNull()
+                            if (next != null) {
+                                undoHistory = (undoHistory + listOf(clips.toList())).takeLast(100)
+                                redoHistory = redoHistory.dropLast(1)
+                                val restoreIndex = selectedClipIndex.coerceIn(0, (next.size - 1).coerceAtLeast(0))
+                                clips = next
+                                loadPlaylist(next, restoreIndex, 0L)
+                                selectedClipIndex = restoreIndex
+                                undoClips = undoHistory.lastOrNull()
+                                notice = "Cambio rehecho."
+                            }
+                        },
+                        enabled = redoHistory.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Redo, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Rehacer", fontSize = 11.sp)
                     }
                 }
                     }

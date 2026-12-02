@@ -432,7 +432,6 @@ fun NexaCutApp() {
     var undoClips by remember { mutableStateOf<List<VideoClip>?>(null) }
     var undoSelectedClipIndex by remember { mutableIntStateOf(0) }
     var nextClipId by remember { mutableIntStateOf(2) }
-    var trimRange by remember { mutableStateOf(0f..1f) }
     var notice by remember { mutableStateOf("Importa un video para comenzar a editar.") }
     var selectedAudio by remember { mutableStateOf<Uri?>(null) }
     var audioName by remember { mutableStateOf("") }
@@ -826,17 +825,9 @@ fun NexaCutApp() {
         if (videoDuration > 0L && selectedVideo != null && clips.isEmpty()) {
             clips = listOf(VideoClip(1, 0L, videoDuration))
             selectedClipIndex = 0
-            trimRange = 0f..1f
         }
     }
 
-    LaunchedEffect(selectedClipIndex, clips, videoDuration) {
-        val clip = clips.getOrNull(selectedClipIndex)
-        if (clip != null && videoDuration > 0L) {
-            trimRange = (clip.startMs.toFloat() / videoDuration).coerceIn(0f, 1f)..
-                (clip.endMs.toFloat() / videoDuration).coerceIn(0f, 1f)
-        }
-    }
 
 
     fun buildProjectJson(): org.json.JSONObject {
@@ -1543,17 +1534,6 @@ fun NexaCutApp() {
                 if (selectedTool == "Cortar") {
                     Column(Modifier.fillMaxWidth().background(Color(0xFF121214), RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text("HERRAMIENTAS DE CORTE", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("RECORTE DEL CLIP SELECCIONADO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                RangeSlider(
-                    value = trimRange,
-                    onValueChange = { trimRange = it },
-                    valueRange = 0f..1f,
-                    enabled = clips.isNotEmpty() && videoDuration > 0L
-                )
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text(formatTime((trimRange.start * videoDuration).toLong()), color = MutedColor, fontSize = 10.sp)
-                    Text(formatTime((trimRange.endInclusive * videoDuration).toLong()), color = MutedColor, fontSize = 10.sp)
-                }
                 val speedClip = clips.getOrNull(selectedClipIndex)
                 if (speedClip != null) {
                     Text("VELOCIDAD DEL CLIP · ${String.format(Locale.US, "%.2f", speedClip.speed)}×", color = AccentColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -1595,28 +1575,7 @@ fun NexaCutApp() {
                         Spacer(Modifier.width(4.dp))
                         Text("Dividir", fontSize = 11.sp)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            val clip = clips.getOrNull(selectedClipIndex)
-                            if (clip != null) {
-                                val start = (trimRange.start * videoDuration).toLong()
-                                val end = (trimRange.endInclusive * videoDuration).toLong()
-                                if (end - start >= 300L) {
-                                    val updated = clips.toMutableList()
-                                    updated[selectedClipIndex] = clip.copy(
-                                        startMs = start.coerceAtLeast(0L),
-                                        endMs = end.coerceAtMost(videoDuration)
-                                    )
-                                    clips = updated
-                                    loadPlaylist(updated, selectedClipIndex, 0L)
-                                    notice = "Recorte aplicado al clip seleccionado."
-                                } else notice = "El segmento debe durar al menos 0.3 segundos."
-                            }
-                        },
-                        enabled = clips.isNotEmpty() && videoDuration > 0L,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
-                    ) {
+ {
                         Icon(Icons.Default.Check, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Aplicar", fontSize = 11.sp)

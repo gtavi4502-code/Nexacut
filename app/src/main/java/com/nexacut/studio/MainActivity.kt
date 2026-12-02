@@ -873,14 +873,13 @@ private object NexaCutExport {
                 .setEffects(Effects(emptyList(), listOf(presentation)))
                 .build()
         }
-        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoItems)
+        val videoSequence = EditedMediaItemSequence.Builder(videoItems).build()
         val sequences = mutableListOf(videoSequence)
         if (audioUri != null) {
             val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
                 .setRemoveVideo(true)
                 .build()
-            val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicItem))
-                .buildUpon()
+            val musicSequence = EditedMediaItemSequence.Builder(listOf(musicItem))
                 .setIsLooping(true)
                 .build()
             sequences.add(musicSequence)

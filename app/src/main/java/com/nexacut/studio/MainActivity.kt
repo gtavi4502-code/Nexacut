@@ -876,19 +876,23 @@ private object NexaCutExport {
                 .setEffects(Effects(emptyList(), listOf(presentation)))
                 .build()
         }
-        val videoSequence = EditedMediaItemSequence.Builder(videoItems).build()
-        val sequences = mutableListOf(videoSequence)
-        if (audioUri != null) {
-            val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
-                .setRemoveVideo(true)
-                .build()
-            val musicSequence = EditedMediaItemSequence.Builder(listOf(musicItem))
-                .setIsLooping(true)
-                .build()
-            sequences.add(musicSequence)
-        }
-        val composition = Composition.Builder(sequences.first(), *sequences.drop(1).toTypedArray()).build()
         val tempFile = File(context.cacheDir, "nexacut_export_${System.currentTimeMillis()}.mp4")
+        // A single trimmed video without music uses Transformer’s direct-item path.
+        // This avoids building a Composition for the most common export case.
+        val composition = if (audioUri != null || videoItems.size > 1) {
+            val videoSequence = EditedMediaItemSequence.Builder(videoItems).build()
+            val sequences = mutableListOf(videoSequence)
+            if (audioUri != null) {
+                val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
+                    .setRemoveVideo(true)
+                    .build()
+                val musicSequence = EditedMediaItemSequence.Builder(listOf(musicItem))
+                    .setIsLooping(true)
+                    .build()
+                sequences.add(musicSequence)
+            }
+            Composition.Builder(sequences.first(), *sequences.drop(1).toTypedArray()).build()
+        } else null
         val handler = Handler(Looper.getMainLooper())
         var finished = false
         lateinit var transformer: Transformer
@@ -952,7 +956,11 @@ private object NexaCutExport {
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .addListener(listener)
                 .build()
-            transformer.start(composition, tempFile.absolutePath)
+            if (composition == null) {
+                transformer.start(videoItems.first(), tempFile.absolutePath)
+            } else {
+                transformer.start(composition, tempFile.absolutePath)
+            }
             handler.post(progressTask)
         } catch (error: Exception) {
             finished = true

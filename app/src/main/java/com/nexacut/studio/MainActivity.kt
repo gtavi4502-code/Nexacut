@@ -507,6 +507,27 @@ fun NexaCutApp() {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = {
+                            if (clips.size > 1 && selectedClipIndex in clips.indices) {
+                                val updated = clips.toMutableList()
+                                updated.removeAt(selectedClipIndex)
+                                val newIndex = selectedClipIndex.coerceAtMost(updated.lastIndex)
+                                clips = updated
+                                loadPlaylist(updated, newIndex, 0L)
+                                notice = "Segmento eliminado. Los demás clips se conservaron."
+                            } else {
+                                notice = "Debe quedar al menos un segmento en la línea de tiempo."
+                            }
+                        },
+                        enabled = clips.size > 1,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Eliminar", fontSize = 11.sp, color = Color(0xFFFF8A80))
+                    }
+                    OutlinedButton(
+                        onClick = {
                             if (selectedClipIndex > 0) {
                                 val updated = clips.toMutableList()
                                 val item = updated.removeAt(selectedClipIndex)

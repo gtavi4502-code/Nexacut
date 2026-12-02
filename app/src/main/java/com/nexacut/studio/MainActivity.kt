@@ -935,7 +935,7 @@ fun NexaCutApp() {
             textOffsetX = json.optDouble("textOffsetX", 24.0).toFloat(); textOffsetY = json.optDouble("textOffsetY", 24.0).toFloat()
             nextClipId = json.optInt("nextClipId", 2); nextLayerId = json.optInt("nextLayerId", 1); selectedLayerId = json.optInt("selectedLayerId", -1)
             val clipArray = json.optJSONArray("clips") ?: org.json.JSONArray()
-            clips = (0 until clipArray.length()).mapNotNull { i -> clipArray.optJSONObject(i)?.let { VideoClip(it.optInt("id"), it.optLong("startMs"), it.optLong("endMs"), it.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 3f)) } }
+            clips = (0 until clipArray.length()).mapNotNull { i -> clipArray.optJSONObject(i)?.let { VideoClip(it.optInt("id"), it.optLong("startMs"), it.optLong("endMs"), it.optDouble("speed", 1.0).toFloat().coerceIn(0.125f, 16f)) } }
             val savedTransitions = json.optJSONArray("clipTransitions") ?: org.json.JSONArray()
             clipTransitions = (0 until savedTransitions.length()).mapNotNull { i -> savedTransitions.optJSONObject(i)?.let { ClipTransition(it.optInt("leftClipId"), it.optInt("rightClipId"), it.optString("type", "Fundido a negro"), it.optLong("durationMs", 600L).coerceIn(200L, 2000L)) } }.filter { t -> clips.zipWithNext().any { (left, right) -> left.id == t.leftClipId && right.id == t.rightClipId } }
             val layerArray = json.optJSONArray("overlayLayers") ?: org.json.JSONArray()
@@ -1076,8 +1076,12 @@ fun NexaCutApp() {
                                     Text("HD · 720p")
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = exportQuality == 1080, onClick = { exportQuality = 1080; exportBitrateMbps = 8 })
+                                    RadioButton(selected = exportQuality == 1080, onClick = { exportQuality = 1080; exportBitrateMbps = 12 })
                                     Text("Full HD · 1080p")
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = exportQuality == 2160, onClick = { exportQuality = 2160; exportBitrateMbps = 35 })
+                                    Text("Ultra HD · 4K (requiere un dispositivo compatible)")
                                 }
                                 Text("Tasa de bits", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1087,6 +1091,8 @@ fun NexaCutApp() {
                                     Text("8 Mbps", fontSize = 12.sp)
                                     RadioButton(selected = exportBitrateMbps == 12, onClick = { exportBitrateMbps = 12 })
                                     Text("12 Mbps", fontSize = 12.sp)
+                                    RadioButton(selected = exportBitrateMbps == 35, onClick = { exportBitrateMbps = 35 })
+                                    Text("35 Mbps", fontSize = 12.sp)
                                 }
                                 Text("Se exportarán los segmentos en su orden actual. La música añadida se incorporará como pista de fondo y puedes silenciar el audio original. Los textos e imágenes/stickers aún no se incrustan en esta primera fase.", color = MutedColor, fontSize = 11.sp)
                             }
@@ -1682,10 +1688,10 @@ fun NexaCutApp() {
                         updated[selectedClipIndex] = speedClip.copy(speed = value)
                         clips = updated
                         exoPlayer.playbackParameters = PlaybackParameters(value)
-                    }, valueRange = 0.25f..3f)
+                    }, valueRange = 0.125f..16f)
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("0.25× cámara lenta", color = MutedColor, fontSize = 9.sp)
-                        Text("3× rápido", color = MutedColor, fontSize = 9.sp)
+                        Text("0.125× cámara lenta", color = MutedColor, fontSize = 9.sp)
+                        Text("16× rápido", color = MutedColor, fontSize = 9.sp)
                     }
                 }
                 Spacer(Modifier.height(7.dp))
@@ -2639,8 +2645,8 @@ private object NexaCutExport {
         try {
         val validClips = clips.filter { it.endMs > it.startMs }
         val sourceClips = if (validClips.isEmpty()) listOf(VideoClip(0, 0L, 0L)) else validClips
-        val width = if (quality >= 1080) 1920 else 1280
-        val height = if (quality >= 1080) 1080 else 720
+        val width = when { quality >= 2160 -> 3840; quality >= 1080 -> 1920; else -> 1280 }
+        val height = when { quality >= 2160 -> 2160; quality >= 1080 -> 1080; else -> 720 }
         val colorEffects = makeColorAdjustEffect(brightness, contrast, saturation, temperature, tint,
             exposure, shadows, highlights, sharpness, fade, vignette, hue, monochrome)
         val videoItems = sourceClips.map { clip ->
@@ -2656,7 +2662,7 @@ private object NexaCutExport {
             val presentation = Presentation.createForWidthAndHeight(
                 width, height, Presentation.LAYOUT_SCALE_TO_FIT
             )
-            val speed = clip.speed.coerceIn(0.25f, 3f)
+            val speed = clip.speed.coerceIn(0.125f, 16f)
             val audioProcessors = if (speed != 1f) listOf(SonicAudioProcessor().apply { setSpeed(speed) }) else emptyList()
             val videoEffects = buildList<GlEffect> {
                 addAll(colorEffects)
@@ -2951,7 +2957,7 @@ private object NexaCutExport {
             val encoderFactory = DefaultEncoderFactory.Builder(context)
                 .setRequestedVideoEncoderSettings(
                     VideoEncoderSettings.Builder()
-                        .setBitrate((bitrateMbps.coerceIn(4, 20)) * 1_000_000)
+                        .setBitrate((bitrateMbps.coerceIn(4, 50)) * 1_000_000)
                         .build()
                 )
                 .build()

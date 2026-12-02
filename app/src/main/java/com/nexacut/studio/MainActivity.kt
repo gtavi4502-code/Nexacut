@@ -1392,7 +1392,7 @@ fun NexaCutApp() {
                                             .background(Color(0xFF101620))
                                     ) {
                                         selectedVideo?.let { uri ->
-                                            ClipThumbnail(uri = uri, timeMs = clip.startMs + clipLength / 2L, modifier = Modifier.fillMaxSize())
+                                            ClipFilmstrip(uri = uri, startMs = clip.startMs, endMs = clip.endMs, modifier = Modifier.fillMaxSize())
                                         }
                                         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 4.dp, vertical = 2.dp)) {
                                             Text("Clip ${index + 1} · ${formatTime(clipLength)}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -2186,6 +2186,64 @@ private fun TimelineLayerTrack(
                     detectTapGestures { onClick() }
                 })
             }
+        }
+    }
+}
+
+@Composable
+private fun ClipFilmstrip(
+    uri: Uri,
+    startMs: Long,
+    endMs: Long,
+    modifier: Modifier = Modifier,
+    frameCount: Int = 8
+) {
+    val context = LocalContext.current
+    var frames by remember(uri, startMs, endMs) { mutableStateOf<List<Bitmap>>(emptyList()) }
+
+    LaunchedEffect(uri, startMs, endMs, frameCount) {
+        val extracted = withContext(Dispatchers.IO) {
+            val retriever = MediaMetadataRetriever()
+            val result = mutableListOf<Bitmap>()
+            try {
+                retriever.setDataSource(context, uri)
+                val duration = (endMs - startMs).coerceAtLeast(1L)
+                repeat(frameCount) { index ->
+                    val sampleMs = startMs + ((index + 0.5f) / frameCount * duration).toLong()
+                    val frame = retriever.getFrameAtTime(
+                        sampleMs.coerceAtLeast(0L) * 1000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST
+                    )
+                    if (frame != null) {
+                        val scaled = Bitmap.createScaledBitmap(frame, 180, 100, true)
+                        if (scaled !== frame) frame.recycle()
+                        result.add(scaled)
+                    }
+                }
+            } catch (_: Exception) {
+                // Mantener el marcador vacío si el archivo no permite extraer fotogramas.
+            } finally {
+                try { retriever.release() } catch (_: Exception) { }
+            }
+            result
+        }
+        frames = extracted
+    }
+
+    if (frames.isNotEmpty()) {
+        Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            frames.forEach { frame ->
+                Image(
+                    bitmap = frame.asImageBitmap(),
+                    contentDescription = "Fotograma del clip",
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentScale = ContentScale.Crop
+                )
+            }
+        }
+    } else {
+        Box(modifier.background(Color(0xFF263242)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Movie, contentDescription = null, tint = MutedColor, modifier = Modifier.size(24.dp))
         }
     }
 }

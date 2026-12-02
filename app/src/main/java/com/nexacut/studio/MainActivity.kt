@@ -720,8 +720,14 @@ fun NexaCutApp() {
         }
     }
 
+    // Apply color effects independently. Changing a slider must never reload the
+    // source media or clear the user's edit state.
     LaunchedEffect(exoPlayer, selectedVideo, colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows, highlights, sharpness, fade, vignette, hue, monochromeEnabled) {
         exoPlayer.setVideoEffects(makeColorAdjustEffect(colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows, highlights, sharpness, fade, vignette, hue, monochromeEnabled))
+    }
+
+    // Load/reset the project only when the selected source video actually changes.
+    LaunchedEffect(exoPlayer, selectedVideo) {
         if (selectedVideo != null) {
             exoPlayer.setMediaItem(MediaItem.fromUri(selectedVideo!!))
             exoPlayer.prepare()

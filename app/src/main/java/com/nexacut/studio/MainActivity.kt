@@ -425,6 +425,12 @@ fun NexaCutApp() {
     var audioVolume by remember { mutableFloatStateOf(0.8f) }
     var musicSpeed by remember { mutableFloatStateOf(1f) }
     var musicPitch by remember { mutableFloatStateOf(1f) }
+    var bassLevel by remember { mutableFloatStateOf(0f) }
+    var midLevel by remember { mutableFloatStateOf(0f) }
+    var trebleLevel by remember { mutableFloatStateOf(0f) }
+    var noiseSuppressionEnabled by remember { mutableStateOf(false) }
+    var audioEqualizer by remember { mutableStateOf<android.media.audiofx.Equalizer?>(null) }
+    var audioNoiseSuppressor by remember { mutableStateOf<android.media.audiofx.NoiseSuppressor?>(null) }
     var extraAudioTracks by remember { mutableStateOf<List<AudioTrackClip>>(emptyList()) }
     var nextAudioTrackId by remember { mutableIntStateOf(1) }
     var selectedAudioTrackId by remember { mutableIntStateOf(-1) }
@@ -501,6 +507,33 @@ fun NexaCutApp() {
     val extraAudioPlayers = remember { mutableStateMapOf<Int, ExoPlayer>() }
     DisposableEffect(exoPlayer, audioPlayer) {
         onDispose { exoPlayer.release(); audioPlayer.release(); extraAudioPlayers.values.forEach { it.release() }; extraAudioPlayers.clear() }
+    }
+    LaunchedEffect(selectedAudio, audioPlayer.audioSessionId) {
+        try { audioEqualizer?.release() } catch (_: Exception) { }
+        try { audioNoiseSuppressor?.release() } catch (_: Exception) { }
+        audioEqualizer = null; audioNoiseSuppressor = null
+        if (selectedAudio != null && audioPlayer.audioSessionId != 0) {
+            try { audioEqualizer = android.media.audiofx.Equalizer(0, audioPlayer.audioSessionId).apply { enabled = true } } catch (_: Exception) { }
+            try { audioNoiseSuppressor = android.media.audiofx.NoiseSuppressor.create(audioPlayer.audioSessionId) } catch (_: Exception) { }
+        }
+    }
+    LaunchedEffect(bassLevel, midLevel, trebleLevel, noiseSuppressionEnabled) {
+        try {
+            val eq = audioEqualizer
+            if (eq != null && eq.numberOfBands > 0) {
+                val range = eq.bandLevelRange
+                val maxLevel = range[1].toFloat()
+                val minLevel = range[0].toFloat()
+                val bands = eq.numberOfBands.toInt()
+                val targets = listOf(bassLevel, midLevel, trebleLevel)
+                for (slot in 0..2) {
+                    val band = when (slot) { 0 -> 0; 1 -> bands / 2; else -> bands - 1 }.toShort()
+                    val value = (minLevel + (targets[slot] + 1f) * 0.5f * (maxLevel - minLevel)).toInt().toShort()
+                    eq.setBandLevel(band, value)
+                }
+            }
+            audioNoiseSuppressor?.enabled = noiseSuppressionEnabled
+        } catch (_: Exception) { }
     }
 
     fun mediaItems(source: Uri, sourceClips: List<VideoClip>): List<MediaItem> =
@@ -1627,6 +1660,17 @@ fun NexaCutApp() {
                     Text("TONO · ${String.format(Locale.US, "%.2f", musicPitch)}×", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Slider(value = musicPitch, onValueChange = { musicPitch = it }, valueRange = 0.5f..2f)
                     Text("La velocidad y el tono se aplican a la previsualización y al MP4 exportado.", color = MutedColor, fontSize = 9.sp)
+                    Text("MEZCLA DE SONIDO · MONITORIZACIÓN", color = AccentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("Graves · ${(bassLevel * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
+                    Slider(value = bassLevel, onValueChange = { bassLevel = it }, valueRange = -1f..1f)
+                    Text("Medios · ${(midLevel * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
+                    Slider(value = midLevel, onValueChange = { midLevel = it }, valueRange = -1f..1f)
+                    Text("Agudos · ${(trebleLevel * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
+                    Slider(value = trebleLevel, onValueChange = { trebleLevel = it }, valueRange = -1f..1f)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = noiseSuppressionEnabled, onCheckedChange = { noiseSuppressionEnabled = it })
+                        Text("Reducción de ruido (vista previa)", color = MutedColor, fontSize = 10.sp)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = { extraAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Add, null); Text("Otra pista", fontSize = 10.sp) }
                         OutlinedButton(onClick = {
@@ -1669,7 +1713,14 @@ fun NexaCutApp() {
                                 Text("${formatTime(track.timelineStartMs)} · ${formatTime(track.durationMs)}", color = MutedColor, fontSize = 9.sp)
                                 IconButton(onClick = { extraAudioPlayers.remove(track.id)?.release(); extraAudioTracks = extraAudioTracks.filterNot { it.id == track.id }; if (selectedAudioTrackId == track.id) selectedAudioTrackId = -1 }) { Icon(Icons.Default.DeleteOutline, "Eliminar pista", tint = MutedColor) }
                             }
-                            Canvas(Modifier.fillMaxWidth().height(42.dp).background(Color(0xFF111925), RoundedCornerShape(6.dp)).clickable { selectedAudioTrackId = track.id }) {
+                            Canvas(Modifier.fillMaxWidth().height(42.dp).background(Color(0xFF111925), RoundedCornerShape(6.dp)) .clickable { selectedAudioTrackId = track.id }
+                                .pointerInput(track.id, track.durationMs) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val delta = (dragAmount.x / size.width.coerceAtLeast(1) * track.durationMs).toLong()
+                                        extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs + delta).coerceIn(0L, timelineDuration)) else it }
+                                    }
+                                }) {
                                 val values = track.waveform
                                 if (values.isNotEmpty()) {
                                     val step = size.width / values.size

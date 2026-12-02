@@ -730,58 +730,49 @@ fun NexaCutApp() {
             Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
                 Text("PISTA DE VIDEO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(7.dp))
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(timelineScrollState),
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    clips.forEachIndexed { index, clip ->
-                        val clipLength = (clip.endMs - clip.startMs).coerceAtLeast(1L)
-                        val isSelected = selectedClipIndex == index
-                        val clipWidth = (clipLength / 1000f * 38f).coerceIn(78f, 280f).dp
-                        Box(
-                            Modifier.width(clipWidth).height(76.dp)
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) Color(0xFFFFD600) else Color(0xFF667080)
-                                )
-                                .background(Color(0xFF101620))
-                        ) {
-                            if (selectedVideo != null) {
-                                ClipThumbnail(
-                                    uri = selectedVideo!!,
-                                    timeMs = clip.startMs + clipLength / 2L,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Box(
-                                Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                    .background(Color(0x99000000)).padding(horizontal = 4.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    "Clip ${index + 1} · ${formatTime(clipLength)}",
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
-                            if (isSelected) {
-                                Box(Modifier.align(Alignment.TopStart).padding(3.dp)
-                                    .background(Color(0xFFFFD600), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp)) {
-                                    Text("SELECCIONADO", color = Color.Black, fontSize = 7.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Box(
-                                Modifier.matchParentSize().pointerInput(index, clips) {
-                                    detectTapGestures {
-                                        selectedClipIndex = index
-                                        exoPlayer.seekTo(index, 0L)
-                                        exoPlayer.pause()
-                                        currentPosition = clip.startMs
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val density = LocalDensity.current
+                    val minWidth = maxWidth
+                    val scaledWidth = with(density) { (timelineDuration / 1000f * 24f).dp }
+                    val trackWidth = if (scaledWidth > minWidth) scaledWidth else minWidth
+                    val playheadX = if (timelineDuration > 0L) trackWidth * (timelinePosition.toFloat() / timelineDuration.toFloat()).coerceIn(0f, 1f) else 0.dp
+                    Box(Modifier.fillMaxWidth().horizontalScroll(timelineScrollState)) {
+                        Box(Modifier.width(trackWidth).height(78.dp)) {
+                            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
+                                clips.forEachIndexed { index, clip ->
+                                    val clipLength = (clip.endMs - clip.startMs).coerceAtLeast(0L)
+                                    val isSelected = selectedClipIndex == index
+                                    val clipWidth = if (timelineDuration > 0L) trackWidth * (clipLength.toFloat() / timelineDuration.toFloat()) else 1.dp
+                                    Box(
+                                        Modifier.width(clipWidth.coerceAtLeast(1.dp)).fillMaxHeight()
+                                            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) Color(0xFFFFD600) else Color(0xFF667080))
+                                            .background(Color(0xFF101620))
+                                    ) {
+                                        selectedVideo?.let { uri ->
+                                            ClipThumbnail(uri = uri, timeMs = clip.startMs + clipLength / 2L, modifier = Modifier.fillMaxSize())
+                                        }
+                                        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 4.dp, vertical = 2.dp)) {
+                                            Text("Clip ${index + 1} · ${formatTime(clipLength)}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                        if (isSelected) {
+                                            Box(Modifier.align(Alignment.TopStart).padding(3.dp).background(Color(0xFFFFD600), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp)) {
+                                                Text("SELECCIONADO", color = Color.Black, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        Box(Modifier.matchParentSize().pointerInput(index, clips) {
+                                            detectTapGestures {
+                                                selectedClipIndex = index
+                                                exoPlayer.seekTo(index, 0L)
+                                                exoPlayer.pause()
+                                                currentPosition = clip.startMs
+                                            }
+                                        })
                                     }
                                 }
-                            )
+                            }
+                            if (clips.isNotEmpty()) {
+                                Box(Modifier.offset(x = (playheadX - 1.dp).coerceAtLeast(0.dp)).width(2.dp).fillMaxHeight().background(Color(0xFFFF4055)))
+                            }
                         }
                     }
                 }

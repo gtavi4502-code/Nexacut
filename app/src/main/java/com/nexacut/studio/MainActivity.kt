@@ -610,7 +610,13 @@ fun NexaCutApp() {
             .put("textEndMs", textEndMs).put("textOffsetX", textOffsetX.toDouble()).put("textOffsetY", textOffsetY.toDouble())
             .put("nextClipId", nextClipId).put("nextLayerId", nextLayerId).put("selectedLayerId", selectedLayerId)
         val clipArray = org.json.JSONArray()
-        clips.forEach { clipArray.put(org.json.JSONObject().put("id", clip.id).put("startMs", clip.startMs).put("endMs", clip.endMs)) }
+        for (videoClip in clips) {
+            val clipJson = org.json.JSONObject()
+            clipJson.put("id", videoClip.id)
+            clipJson.put("startMs", videoClip.startMs)
+            clipJson.put("endMs", videoClip.endMs)
+            clipArray.put(clipJson)
+        }
         json.put("clips", clipArray)
         val layerArray = org.json.JSONArray()
         overlayLayers.forEach { layer ->

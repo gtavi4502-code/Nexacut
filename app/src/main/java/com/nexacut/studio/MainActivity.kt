@@ -1349,7 +1349,7 @@ private object NexaCutExport {
             val effectiveEnd = minOf(layer.endMs, layer.startMs + layer.sourceDurationMs)
             val ranges = mappedRanges(layer.startMs, effectiveEnd)
             if (ranges.isNotEmpty()) {
-                val sequenceBuilder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
+                val sequenceBuilder = EditedMediaItemSequence.Builder(emptyList())
                 var cursor = 0L
                 ranges.forEach { range ->
                     val duration = (range.second - range.first).coerceAtLeast(0L)
@@ -1380,7 +1380,7 @@ private object NexaCutExport {
                 .setRemoveVideo(true)
                 .build()
             sequences.add(
-                EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+                EditedMediaItemSequence.Builder(emptyList())
                     .addItem(musicItem)
                     .setIsLooping(true)
                     .build()

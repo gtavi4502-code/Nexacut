@@ -2056,6 +2056,15 @@ fun NexaCutApp() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf("Medios", "Audio", "Texto", "Capas", "Efectos", "Ajustar", "Cortar").forEach { tool ->
+                    val toolIcon = when (tool) {
+                        "Medios" -> Icons.Default.VideoLibrary
+                        "Audio" -> Icons.Default.GraphicEq
+                        "Texto" -> Icons.Default.TextFields
+                        "Capas" -> Icons.Default.Layers
+                        "Efectos" -> Icons.Default.AutoAwesome
+                        "Ajustar" -> Icons.Default.Tune
+                        else -> Icons.Default.ContentCut
+                    }
                     FilterChip(
                         selected = selectedTool == tool,
                         onClick = {
@@ -2064,7 +2073,22 @@ fun NexaCutApp() {
                             else if (tool == "Audio") audioPicker.launch(arrayOf("audio/*"))
                             else if (tool != "Texto" && tool != "Capas" && tool != "Ajustar" && tool != "Efectos") notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
-                        label = { Text(tool) }
+                        label = { Text(tool, fontSize = 10.sp, fontWeight = if (selectedTool == tool) FontWeight.Bold else FontWeight.Medium) },
+                        leadingIcon = { Icon(toolIcon, null, modifier = Modifier.size(15.dp)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentColor,
+                            selectedLabelColor = Color(0xFF171512),
+                            selectedLeadingIconColor = Color(0xFF171512),
+                            containerColor = Color(0xFF202024),
+                            labelColor = Color(0xFFD5D0C7),
+                            iconColor = MutedColor
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selectedTool == tool,
+                            borderColor = Color(0xFF39363A),
+                            selectedBorderColor = AccentColor
+                        )
                     )
                 }
             }

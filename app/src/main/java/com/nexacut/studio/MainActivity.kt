@@ -121,7 +121,9 @@ class MainActivity : ComponentActivity() {
                     append("Hilo: ").append(thread.name).append("\\n")
                     append("Tipo: ").append(error.javaClass.name).append("\\n")
                     append("Mensaje: ").append(error.message ?: "(sin mensaje)").append("\\n\\n")
-                    error.printStackTrace(java.io.PrintWriter(this))
+                    val stackWriter = java.io.StringWriter()
+                    error.printStackTrace(java.io.PrintWriter(stackWriter))
+                    append(stackWriter.toString())
                     var cause = error.cause
                     var depth = 0
                     while (cause != null && depth < 5) {

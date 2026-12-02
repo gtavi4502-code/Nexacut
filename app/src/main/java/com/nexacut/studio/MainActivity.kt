@@ -108,10 +108,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
-private val CanvasColor = Color(0xFF0B0E14)
-private val PanelColor = Color(0xFF151B27)
-private val AccentColor = Color(0xFF28A8FF)
-private val MutedColor = Color(0xFF8793A5)
+private val CanvasColor = Color(0xFF0D0D0F)
+private val PanelColor = Color(0xFF19191C)
+private val AccentColor = Color(0xFFD6B779)
+private val MutedColor = Color(0xFFA19A8D)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long, val speed: Float = 1f)
 private data class AudioVolumeKeyframe(val offsetMs: Long, val volume: Float)
@@ -971,14 +971,20 @@ fun NexaCutApp() {
         background = CanvasColor,
         surface = PanelColor,
         primary = AccentColor,
-        onBackground = Color.White,
-        onSurface = Color.White
+        secondary = Color(0xFFE8D5A6),
+        tertiary = Color(0xFF8E877B),
+        surfaceVariant = Color(0xFF242428),
+        onBackground = Color(0xFFF5F1E8),
+        onSurface = Color(0xFFF5F1E8)
     )) {
         Column(Modifier.fillMaxSize().background(CanvasColor).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
-                    Text("NEXACUT", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                    Text("Tu creatividad. Sin límites.", color = MutedColor, fontSize = 11.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("NEXACUT", color = Color(0xFFF5F1E8), fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.4.sp)
+                        Box(Modifier.size(6.dp).background(AccentColor, RoundedCornerShape(50)))
+                    }
+                    Text("DARK PREMIUM  ·  VIDEO STUDIO", color = MutedColor, fontSize = 9.sp, letterSpacing = 1.25.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -995,7 +1001,8 @@ fun NexaCutApp() {
                     Text(if (projectId.isBlank()) autoSaveLabel else "$projectName · $autoSaveLabel", color = MutedColor, fontSize = 9.sp)
                 }
             }
-
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF343035)))
 
             if (showSaveProjectDialog) {
                 AlertDialog(onDismissRequest = { showSaveProjectDialog = false }, title = { Text("Guardar proyecto") },
@@ -1359,7 +1366,7 @@ fun NexaCutApp() {
                                     val clipWidth = if (timelineDuration > 0L) trackWidth * (clipLength.toFloat() / timelineDuration.toFloat()) else 1.dp
                                     Box(
                                         Modifier.width(clipWidth.coerceAtLeast(1.dp)).fillMaxHeight()
-                                            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) Color(0xFFFFD600) else Color(0xFF667080))
+                                            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) Color(0xFFD6B779) else Color(0xFF555158))
                                             .background(Color(0xFF101620))
                                     ) {
                                         selectedVideo?.let { uri ->
@@ -1369,8 +1376,8 @@ fun NexaCutApp() {
                                             Text("Clip ${index + 1} · ${formatTime(clipLength)}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                         }
                                         if (isSelected) {
-                                            Box(Modifier.align(Alignment.TopStart).padding(3.dp).background(Color(0xFFFFD600), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp)) {
-                                                Text("SELECCIONADO", color = Color.Black, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                                            Box(Modifier.align(Alignment.TopStart).padding(3.dp).background(Color(0xFFD6B779), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp)) {
+                                                Text("SELECCIONADO", color = Color(0xFF171512), fontSize = 7.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                         Box(Modifier.matchParentSize().pointerInput(index, clips) {
@@ -1399,8 +1406,8 @@ fun NexaCutApp() {
                                 onClick = { selectedTransitionIndex = index; selectedTool = "Efectos"; notice = "Unión ${index + 1} seleccionada para editar." },
                                 label = { Text(if (active == null) "＋ Unión ${index + 1}" else "✦ ${index + 1}: ${active.type}", fontSize = 9.sp) },
                                 colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = if (selectedTransitionIndex == index && selectedTool == "Efectos") Color(0xFF284C72) else Color(0xFF202A38),
-                                    labelColor = Color.White
+                                    containerColor = if (selectedTransitionIndex == index && selectedTool == "Efectos") Color(0xFF51442C) else Color(0xFF29272A),
+                                    labelColor = Color(0xFFF5F1E8)
                                 )
                             )
                         }

@@ -1206,6 +1206,31 @@ fun NexaCutApp() {
                         Slider(value = activeLayer.size, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(size = v) else it } }, valueRange = 24f..180f)
                         Text("ROTACIÓN · " + activeLayer.rotation.toInt() + "°", color = MutedColor, fontSize = 10.sp)
                         Slider(value = activeLayer.rotation, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(rotation = v) else it } }, valueRange = -180f..180f)
+                        Text("OPACIDAD · ${(activeLayer.opacity * 100).toInt()}%", color = MutedColor, fontSize = 10.sp)
+                        Slider(value = activeLayer.opacity, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(opacity = v) else it } }, valueRange = 0f..1f)
+                        val hasKeyframeHere = activeLayer.keyframes.any { kotlin.math.abs(it.timeMs - timelinePosition) <= 80L }
+                        Divider(color = Color(0xFF303949))
+                        Text("ANIMACIÓN · ${activeLayer.keyframes.size} fotograma(s) clave", color = Color(0xFFB58BFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("Coloca el cabezal, ajusta posición/tamaño/rotación/opacidad y guarda un fotograma. NexaCut interpolará el movimiento entre ellos.", color = MutedColor, fontSize = 9.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = {
+                                val frame = LayerKeyframe(timelinePosition, activeLayer.x, activeLayer.y, activeLayer.size, activeLayer.rotation, activeLayer.opacity)
+                                overlayLayers = overlayLayers.map { item ->
+                                    if (item.id == activeLayer.id) item.copy(keyframes = (item.keyframes.filterNot { kotlin.math.abs(it.timeMs - timelinePosition) <= 80L } + frame).sortedBy { it.timeMs }) else item
+                                }
+                                notice = "Fotograma clave guardado en ${formatTime(timelinePosition)}."
+                            }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Icon(Icons.Default.Add, null, modifier = Modifier.size(14.dp)); Text("Añadir keyframe", fontSize = 9.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                overlayLayers = overlayLayers.map { item ->
+                                    if (item.id == activeLayer.id) item.copy(keyframes = item.keyframes.filterNot { kotlin.math.abs(it.timeMs - timelinePosition) <= 80L }) else item
+                                }
+                                notice = "Fotograma clave eliminado."
+                            }, enabled = hasKeyframeHere, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(14.dp)); Text("Quitar", fontSize = 9.sp)
+                            }
+                        }
                         Text("DURACIÓN · " + formatTime(activeLayer.startMs) + " – " + formatTime(activeLayer.endMs), color = MutedColor, fontSize = 10.sp)
                         Slider(value = activeLayer.startMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()), onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(startMs = v.toLong().coerceAtMost(it.endMs)) else it } }, valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(), enabled = videoDuration > 0L)
                         Slider(value = activeLayer.endMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()), onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(endMs = v.toLong().coerceAtLeast(it.startMs)) else it } }, valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(), enabled = videoDuration > 0L)

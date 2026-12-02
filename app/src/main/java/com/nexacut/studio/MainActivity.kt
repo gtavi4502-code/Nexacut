@@ -101,7 +101,20 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
-private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L, val chromaEnabled: Boolean = false, val chromaColor: Int = android.graphics.Color.GREEN, val chromaTolerance: Float = 0.22f, val chromaSoftness: Float = 0.08f)
+private data class LayerKeyframe(val timeMs: Long, val x: Float, val y: Float, val size: Float, val rotation: Float, val opacity: Float)
+private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L, val chromaEnabled: Boolean = false, val chromaColor: Int = android.graphics.Color.GREEN, val chromaTolerance: Float = 0.22f, val chromaSoftness: Float = 0.08f, val opacity: Float = 1f, val keyframes: List<LayerKeyframe> = emptyList())
+
+private fun OverlayLayer.atKeyframeTime(timeMs: Long): OverlayLayer {
+    if (keyframes.isEmpty()) return this
+    val frames = keyframes.sortedBy { it.timeMs }
+    val before = frames.lastOrNull { it.timeMs <= timeMs }
+    val after = frames.firstOrNull { it.timeMs >= timeMs }
+    if (before == null) return copy(x = frames.first().x, y = frames.first().y, size = frames.first().size, rotation = frames.first().rotation, opacity = frames.first().opacity)
+    if (after == null || after.timeMs == before.timeMs) return copy(x = before.x, y = before.y, size = before.size, rotation = before.rotation, opacity = before.opacity)
+    val fraction = ((timeMs - before.timeMs).toFloat() / (after.timeMs - before.timeMs).toFloat()).coerceIn(0f, 1f)
+    fun mix(a: Float, b: Float) = a + (b - a) * fraction
+    return copy(x = mix(before.x, after.x), y = mix(before.y, after.y), size = mix(before.size, after.size), rotation = mix(before.rotation, after.rotation), opacity = mix(before.opacity, after.opacity))
+}
 
 class MainActivity : ComponentActivity() {
     private var lastBackPressTime = 0L

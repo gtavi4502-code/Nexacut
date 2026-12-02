@@ -31,6 +31,11 @@ import androidx.media3.effect.OverlayEffect
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import android.opengl.GLES20
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -96,7 +101,7 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
-private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L)
+private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L, val chromaEnabled: Boolean = false, val chromaColor: Int = android.graphics.Color.GREEN, val chromaTolerance: Float = 0.22f, val chromaSoftness: Float = 0.08f)
 
 class MainActivity : ComponentActivity() {
     private var lastBackPressTime = 0L
@@ -267,6 +272,7 @@ fun NexaCutApp() {
     var textOffsetY by remember { mutableFloatStateOf(24f) }
     var overlayLayers by remember { mutableStateOf<List<OverlayLayer>>(emptyList()) }
     var selectedLayerId by remember { mutableIntStateOf(-1) }
+    var undoOverlayLayers by remember { mutableStateOf<List<OverlayLayer>?>(null) }
     var nextLayerId by remember { mutableIntStateOf(1) }
     var showExportDialog by remember { mutableStateOf(false) }
     var exportQuality by remember { mutableIntStateOf(1080) }
@@ -285,6 +291,16 @@ fun NexaCutApp() {
     } else currentPosition.coerceIn(0L, timelineDuration)
 
     // Convert source-time layer intervals into positions on the assembled edit timeline.
+    fun sourceTimeAtTimelinePosition(positionMs: Long): Long {
+        var remaining = positionMs.coerceAtLeast(0L)
+        clips.forEach { clip ->
+            val length = (clip.endMs - clip.startMs).coerceAtLeast(0L)
+            if (remaining <= length) return clip.startMs + remaining
+            remaining -= length
+        }
+        return clips.lastOrNull()?.endMs ?: positionMs
+    }
+
     fun mapToTimelineRanges(startMs: Long, endMs: Long): List<Pair<Long, Long>> {
         val ranges = mutableListOf<Pair<Long, Long>>()
         var cursor = 0L
@@ -870,7 +886,7 @@ fun NexaCutApp() {
                         durationMs = timelineDuration,
                         scrollState = timelineScrollState,
                         selected = selectedLayerId == layer.id,
-                        onClick = { selectedLayerId = layer.id; selectedTool = "Capas" }
+                        onClick = { selectedLayerId = layer.id; selectedTool = "Capas"; notice = "Capa seleccionada: ${layer.label}. Puedes recortarla, dividirla o eliminarla." }
                     )
                 }
                 if (overlayText.isNotBlank()) {
@@ -894,6 +910,66 @@ fun NexaCutApp() {
                         selected = false,
                         onClick = { selectedTool = "Audio" }
                     )
+                }
+
+                val timelineSelectedLayer = overlayLayers.firstOrNull { it.id == selectedLayerId }
+                if (timelineSelectedLayer != null) {
+                    Divider(color = Color(0xFF394252), thickness = 1.dp)
+                    Text("EDICIÓN DE CAPA · ${timelineSelectedLayer.label}", color = Color(0xFFB58BFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("RECORTE DE LA CAPA", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    RangeSlider(
+                        value = (timelineSelectedLayer.startMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()) / videoDuration.coerceAtLeast(1L))..
+                            (timelineSelectedLayer.endMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()) / videoDuration.coerceAtLeast(1L)),
+                        onValueChange = { range ->
+                            val start = (range.start * videoDuration).toLong()
+                            val end = (range.endInclusive * videoDuration).toLong()
+                            overlayLayers = overlayLayers.map { if (it.id == timelineSelectedLayer.id) it.copy(startMs = start, endMs = end) else it }
+                        },
+                        valueRange = 0f..1f,
+                        enabled = videoDuration > 0L
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatTime(timelineSelectedLayer.startMs), color = MutedColor, fontSize = 9.sp)
+                        Text(formatTime(timelineSelectedLayer.endMs), color = MutedColor, fontSize = 9.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = {
+                            val cutAt = sourceTimeAtTimelinePosition(timelinePosition)
+                            val active = overlayLayers.firstOrNull { it.id == selectedLayerId }
+                            if (active != null && cutAt > active.startMs + 250L && cutAt < active.endMs - 250L) {
+                                undoOverlayLayers = overlayLayers.toList()
+                                val first = active.copy(endMs = cutAt)
+                                val second = active.copy(id = nextLayerId, label = active.label + " (2)", startMs = cutAt)
+                                overlayLayers = overlayLayers.map { if (it.id == active.id) first else it } + second
+                                selectedLayerId = second.id
+                                nextLayerId++
+                                notice = "Capa dividida en dos partes independientes."
+                            } else notice = "Coloca el cabezal dentro de la capa para dividirla."
+                        }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Icon(Icons.Default.ContentCut, null, modifier = Modifier.size(14.dp)); Text("Dividir", fontSize = 10.sp)
+                        }
+                        OutlinedButton(onClick = {
+                            val active = overlayLayers.firstOrNull { it.id == selectedLayerId }
+                            if (active != null) {
+                                undoOverlayLayers = overlayLayers.toList()
+                                overlayLayers = overlayLayers.filterNot { it.id == active.id }
+                                selectedLayerId = -1
+                                notice = "Capa eliminada. Puedes recuperarla con Deshacer."
+                            }
+                        }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(14.dp)); Text("Eliminar", fontSize = 10.sp)
+                        }
+                        OutlinedButton(onClick = {
+                            undoOverlayLayers?.let { previous ->
+                                overlayLayers = previous
+                                selectedLayerId = previous.lastOrNull()?.id ?: -1
+                                undoOverlayLayers = null
+                                notice = "Se restauró la capa eliminada o dividida."
+                            }
+                        }, enabled = undoOverlayLayers != null, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Icon(Icons.Default.Undo, null, modifier = Modifier.size(14.dp)); Text("Deshacer", fontSize = 10.sp)
+                        }
+                    }
                 }
                 Text("RECORTE DEL CLIP SELECCIONADO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 RangeSlider(
@@ -1120,6 +1196,30 @@ fun NexaCutApp() {
                         Text("DURACIÓN · " + formatTime(activeLayer.startMs) + " – " + formatTime(activeLayer.endMs), color = MutedColor, fontSize = 10.sp)
                         Slider(value = activeLayer.startMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()), onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(startMs = v.toLong().coerceAtMost(it.endMs)) else it } }, valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(), enabled = videoDuration > 0L)
                         Slider(value = activeLayer.endMs.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1L).toFloat()), onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(endMs = v.toLong().coerceAtLeast(it.startMs)) else it } }, valueRange = 0f..videoDuration.coerceAtLeast(1L).toFloat(), enabled = videoDuration > 0L)
+
+                        if (activeLayer.isVideo) {
+                            Divider(color = Color(0xFF303949))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("CHROMA KEY", color = AccentColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Switch(checked = activeLayer.chromaEnabled, onCheckedChange = { enabled ->
+                                    overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(chromaEnabled = enabled) else it }
+                                })
+                            }
+                            Text("Quita el fondo de color del video superpuesto.", color = MutedColor, fontSize = 9.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                listOf(android.graphics.Color.GREEN, android.graphics.Color.BLUE, android.graphics.Color.RED).forEach { color ->
+                                    OutlinedButton(onClick = { overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(chromaColor = color) else it } }, contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)) {
+                                        Box(Modifier.size(15.dp).background(Color(color), RoundedCornerShape(50)))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(when (color) { android.graphics.Color.GREEN -> "Verde"; android.graphics.Color.BLUE -> "Azul"; else -> "Rojo" }, fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                            Text("TOLERANCIA · ${(activeLayer.chromaTolerance * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
+                            Slider(value = activeLayer.chromaTolerance, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(chromaTolerance = v) else it } }, valueRange = 0.05f..0.65f)
+                            Text("SUAVIZADO · ${(activeLayer.chromaSoftness * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
+                            Slider(value = activeLayer.chromaSoftness, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(chromaSoftness = v) else it } }, valueRange = 0.01f..0.3f)
+                        }
                         Text("Arrastra el elemento en la vista previa para cambiar su posición.", color = MutedColor, fontSize = 10.sp)
                     }
                 }
@@ -1306,6 +1406,70 @@ private fun OverlayVideoPreview(
     )
 }
 
+
+@OptIn(UnstableApi::class)
+private class ChromaKeyEffect(private val keyColor: Int, private val tolerance: Float, private val softness: Float) : GlEffect {
+    override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
+        ChromaKeyShaderProgram(useHdr, keyColor, tolerance, softness)
+}
+
+@OptIn(UnstableApi::class)
+private class ChromaKeyShaderProgram(
+    useHdr: Boolean, keyColor: Int, tolerance: Float, softness: Float
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+    init {
+        program.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+        val identity = GlUtil.create4x4IdentityMatrix()
+        program.setFloatsUniform("uTransformationMatrix", identity)
+        program.setFloatsUniform("uTexTransformationMatrix", identity)
+        program.setFloatsUniform("uKeyColor", floatArrayOf(android.graphics.Color.red(keyColor)/255f, android.graphics.Color.green(keyColor)/255f, android.graphics.Color.blue(keyColor)/255f))
+        program.setFloatUniform("uTolerance", tolerance)
+        program.setFloatUniform("uSoftness", softness.coerceAtLeast(0.001f))
+    }
+    override fun configure(inputWidth: Int, inputHeight: Int) = androidx.media3.common.util.Size(inputWidth, inputHeight)
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            program.use()
+            program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (error: GlUtil.GlException) {
+            throw androidx.media3.common.VideoFrameProcessingException(error, presentationTimeUs)
+        }
+    }
+    override fun release() {
+        super.release()
+        program.delete()
+    }
+    companion object {
+        private const val VERTEX_SHADER = """
+            attribute vec4 aFramePosition;
+            uniform mat4 uTransformationMatrix;
+            uniform mat4 uTexTransformationMatrix;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = uTransformationMatrix * aFramePosition;
+                vTexSamplingCoord = (uTexTransformationMatrix * aFramePosition).xy;
+            }
+        """
+        private const val FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform sampler2D uTexSampler;
+            uniform vec3 uKeyColor;
+            uniform float uTolerance;
+            uniform float uSoftness;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                vec4 color = texture2D(uTexSampler, vTexSamplingCoord);
+                float distanceToKey = distance(color.rgb, uKeyColor);
+                float alpha = smoothstep(uTolerance, uTolerance + uSoftness, distanceToKey);
+                gl_FragColor = vec4(color.rgb, color.a * alpha);
+            }
+        """
+    }
+}
+
 private class TimedBitmapOverlay(
     private val bitmap: Bitmap,
     private val startUs: Long,
@@ -1460,8 +1624,10 @@ private object NexaCutExport {
                                     .build()
                             )
                             .build()
+                        val chromaEffects = if (layer.chromaEnabled) listOf(ChromaKeyEffect(layer.chromaColor, layer.chromaTolerance, layer.chromaSoftness)) else emptyList()
                         sequenceBuilder.addItem(
-                            EditedMediaItem.Builder(overlayMedia).setRemoveAudio(true).build()
+                            EditedMediaItem.Builder(overlayMedia).setRemoveAudio(true)
+                                .setEffects(Effects(emptyList(), chromaEffects)).build()
                         )
                         cursor = range.second
                     }

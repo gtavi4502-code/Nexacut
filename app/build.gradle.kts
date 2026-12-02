@@ -10,8 +10,8 @@ android {
         applicationId = "com.nexacut.studio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "1.0.13"
+        versionCode = 43
+        versionName = "1.0.14"
     }
     buildFeatures { compose = true }
     compileOptions {

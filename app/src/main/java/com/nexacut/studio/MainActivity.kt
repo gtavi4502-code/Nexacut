@@ -592,6 +592,7 @@ fun NexaCutApp() {
             currentPosition = 0L
             videoDuration = 0L
             clips = emptyList()
+            clipTransitions = emptyList()
             selectedClipIndex = 0
             overlayLayers = emptyList()
             selectedAudio = null
@@ -2178,6 +2179,8 @@ private object NexaCutExport {
         }
 
         val transitionOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
+        val blackTransitionBitmap = if (transitions.any { it.type == "Fundido a negro" }) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.BLACK) } else null
+        val whiteTransitionBitmap = if (transitions.any { it.type == "Flash blanco" }) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.WHITE) } else null
         var transitionCursor = 0L
         sourceClips.zipWithNext().forEach { pair ->
             val transition = transitions.firstOrNull { it.leftClipId == pair.first.id && it.rightClipId == pair.second.id }
@@ -2188,9 +2191,8 @@ private object NexaCutExport {
                 val centerUs = (transitionCursor + leftDuration) * 1000L
                 val startUs = centerUs - half * 1000L
                 val endUs = centerUs + half * 1000L
-                val bitmapColor = if (transition.type == "Flash blanco") android.graphics.Color.WHITE else android.graphics.Color.BLACK
-                val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).also { it.eraseColor(bitmapColor) }
-                transitionOverlays.add(TimedBitmapOverlay(bitmap, startUs, endUs) { timeUs ->
+                val bitmap = if (transition.type == "Flash blanco") whiteTransitionBitmap else blackTransitionBitmap
+                if (bitmap != null) transitionOverlays.add(TimedBitmapOverlay(bitmap, startUs, endUs) { timeUs ->
                     val mid = (startUs + endUs) / 2L
                     val alpha = if (timeUs <= mid) ((timeUs - startUs).toFloat() / (mid - startUs).coerceAtLeast(1L)).coerceIn(0f, 1f) else ((endUs - timeUs).toFloat() / (endUs - mid).coerceAtLeast(1L)).coerceIn(0f, 1f)
                     StaticOverlaySettings.Builder().setScale(1f, 1f).setOverlayFrameAnchor(0f, 0f).setBackgroundFrameAnchor(0f, 0f).setAlphaScale(alpha).build()

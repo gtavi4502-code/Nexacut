@@ -91,6 +91,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -103,6 +105,7 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
+private data class AudioTrackClip(val id: Int, val uri: Uri, val name: String, val timelineStartMs: Long, val sourceStartMs: Long, val durationMs: Long, val volume: Float = 0.8f, val fadeInMs: Long = 0L, val fadeOutMs: Long = 0L)
 
 private data class SavedProject(val id: String, val name: String, val updatedAt: Long)
 private object NexaCutProjectStore {
@@ -334,6 +337,9 @@ fun NexaCutApp() {
     var audioVolume by remember { mutableFloatStateOf(0.8f) }
     var musicSpeed by remember { mutableFloatStateOf(1f) }
     var musicPitch by remember { mutableFloatStateOf(1f) }
+    var extraAudioTracks by remember { mutableStateOf<List<AudioTrackClip>>(emptyList()) }
+    var nextAudioTrackId by remember { mutableIntStateOf(1) }
+    var selectedAudioTrackId by remember { mutableIntStateOf(-1) }
     var originalAudioMuted by remember { mutableStateOf(false) }
     var overlayText by remember { mutableStateOf("") }
     var textSize by remember { mutableFloatStateOf(30f) }
@@ -398,8 +404,9 @@ fun NexaCutApp() {
     val timelineScrollState = rememberScrollState()
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    val extraAudioPlayers = remember { mutableStateMapOf<Int, ExoPlayer>() }
     DisposableEffect(exoPlayer, audioPlayer) {
-        onDispose { exoPlayer.release(); audioPlayer.release() }
+        onDispose { exoPlayer.release(); audioPlayer.release(); extraAudioPlayers.values.forEach { it.release() }; extraAudioPlayers.clear() }
     }
 
     fun mediaItems(source: Uri, sourceClips: List<VideoClip>): List<MediaItem> =
@@ -452,6 +459,19 @@ fun NexaCutApp() {
             audioPlayer.setMediaItem(MediaItem.fromUri(music))
             audioPlayer.prepare()
             audioPlayer.pause()
+        }
+    }
+
+    val extraAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
+            val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor -> val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else "Audio ${nextAudioTrackId}" } ?: "Audio ${nextAudioTrackId}"
+            val duration = try { MediaMetadataRetriever().use { retriever -> retriever.setDataSource(context, uri); retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } } catch (_: Exception) { 0L }
+            val safeDuration = duration.coerceAtLeast(1000L)
+            val track = AudioTrackClip(nextAudioTrackId, uri, name, timelinePosition, 0L, minOf(safeDuration, (timelineDuration - timelinePosition).coerceAtLeast(1000L)))
+            extraAudioTracks = extraAudioTracks + track; selectedAudioTrackId = track.id; nextAudioTrackId++
+            val player = ExoPlayer.Builder(context).build(); player.setMediaItem(MediaItem.fromUri(uri)); player.prepare(); player.pause(); extraAudioPlayers[track.id] = player
+            notice = "Pista adicional añadida en ${formatTime(track.timelineStartMs)}."
         }
     }
 
@@ -618,6 +638,20 @@ fun NexaCutApp() {
                 else if (!exoPlayer.isPlaying && audioPlayer.isPlaying) audioPlayer.pause()
                 audioDuration = audioPlayer.duration.takeIf { it > 0L } ?: 0L
             } else audioPlayer.pause()
+            extraAudioTracks.forEach { track ->
+                val player = extraAudioPlayers[track.id]
+                val active = currentPosition >= track.timelineStartMs && currentPosition < track.timelineStartMs + track.durationMs
+                if (player != null && active) {
+                    val expected = (track.sourceStartMs + currentPosition - track.timelineStartMs).coerceAtLeast(0L)
+                    if (kotlin.math.abs(player.currentPosition - expected) > 350L) player.seekTo(expected)
+                    val elapsed = currentPosition - track.timelineStartMs
+                    val remaining = track.timelineStartMs + track.durationMs - currentPosition
+                    val fadeInGain = if (track.fadeInMs > 0L) (elapsed.toFloat() / track.fadeInMs).coerceIn(0f, 1f) else 1f
+                    val fadeOutGain = if (track.fadeOutMs > 0L) (remaining.toFloat() / track.fadeOutMs).coerceIn(0f, 1f) else 1f
+                    player.volume = track.volume * minOf(fadeInGain, fadeOutGain)
+                    if (exoPlayer.isPlaying && !player.isPlaying) player.play() else if (!exoPlayer.isPlaying && player.isPlaying) player.pause()
+                } else if (player?.isPlaying == true) player.pause()
+            }
             delay(250)
         }
     }
@@ -644,6 +678,7 @@ fun NexaCutApp() {
         json.put("videoUri", selectedVideo?.toString() ?: "").put("audioUri", selectedAudio?.toString() ?: "")
             .put("audioName", audioName).put("audioVolume", audioVolume.toDouble()).put("audioDuration", audioDuration)
             .put("musicSpeed", musicSpeed.toDouble()).put("musicPitch", musicPitch.toDouble())
+            .put("nextAudioTrackId", nextAudioTrackId).put("selectedAudioTrackId", selectedAudioTrackId)
             .put("videoDuration", videoDuration).put("currentPosition", currentPosition).put("selectedClipIndex", selectedClipIndex)
             .put("originalAudioMuted", originalAudioMuted).put("overlayText", overlayText).put("textSize", textSize.toDouble())
             .put("textColor", textColor.value.toLong()).put("textShadow", textShadow).put("textStartMs", textStartMs)
@@ -658,6 +693,9 @@ fun NexaCutApp() {
             clipArray.put(clipJson)
         }
         json.put("clips", clipArray)
+        val audioTrackArray = org.json.JSONArray()
+        extraAudioTracks.forEach { track -> audioTrackArray.put(org.json.JSONObject().put("id", track.id).put("uri", track.uri.toString()).put("name", track.name).put("timelineStartMs", track.timelineStartMs).put("sourceStartMs", track.sourceStartMs).put("durationMs", track.durationMs).put("volume", track.volume.toDouble()).put("fadeInMs", track.fadeInMs).put("fadeOutMs", track.fadeOutMs)) }
+        json.put("extraAudioTracks", audioTrackArray)
         val layerArray = org.json.JSONArray()
         overlayLayers.forEach { layer ->
             val item = org.json.JSONObject().put("id", layer.id).put("label", layer.label).put("uri", layer.uri?.toString() ?: "")
@@ -690,6 +728,8 @@ fun NexaCutApp() {
             val mediaToCheck = mutableListOf<Pair<String, Uri>>()
             mediaToCheck.add("video principal" to videoUri)
             if (audioString.isNotBlank()) mediaToCheck.add("audio" to Uri.parse(audioString))
+            val savedAudioTracks = json.optJSONArray("extraAudioTracks") ?: org.json.JSONArray()
+            for (i in 0 until savedAudioTracks.length()) { val item = savedAudioTracks.optJSONObject(i) ?: continue; val uriText = item.optString("uri", ""); if (uriText.isNotBlank()) mediaToCheck.add(item.optString("name", "pista de audio") to Uri.parse(uriText)) }
             val storedLayers = json.optJSONArray("overlayLayers") ?: org.json.JSONArray()
             for (i in 0 until storedLayers.length()) {
                 val item = storedLayers.optJSONObject(i) ?: continue
@@ -707,6 +747,9 @@ fun NexaCutApp() {
             audioVolume = json.optDouble("audioVolume", 0.8).toFloat(); audioDuration = json.optLong("audioDuration", 0L)
             musicSpeed = json.optDouble("musicSpeed", 1.0).toFloat().coerceIn(0.5f, 2f)
             musicPitch = json.optDouble("musicPitch", 1.0).toFloat().coerceIn(0.5f, 2f)
+            nextAudioTrackId = json.optInt("nextAudioTrackId", 1); selectedAudioTrackId = json.optInt("selectedAudioTrackId", -1)
+            val savedTracks = json.optJSONArray("extraAudioTracks") ?: org.json.JSONArray()
+            extraAudioTracks = (0 until savedTracks.length()).mapNotNull { i -> savedTracks.optJSONObject(i)?.let { item -> val uriText = item.optString("uri", ""); if (uriText.isBlank()) null else AudioTrackClip(item.optInt("id"), Uri.parse(uriText), item.optString("name", "Audio"), item.optLong("timelineStartMs"), item.optLong("sourceStartMs"), item.optLong("durationMs").coerceAtLeast(1L), item.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f), item.optLong("fadeInMs"), item.optLong("fadeOutMs")) } }
             originalAudioMuted = json.optBoolean("originalAudioMuted", false); overlayText = json.optString("overlayText", "")
             textSize = json.optDouble("textSize", 30.0).toFloat(); textColor = Color(json.optLong("textColor", Color.White.value.toLong()).toULong())
             textShadow = json.optBoolean("textShadow", true); textStartMs = json.optLong("textStartMs", 0L); textEndMs = json.optLong("textEndMs", 5000L)
@@ -741,7 +784,7 @@ fun NexaCutApp() {
     }
 
     LaunchedEffect(selectedVideo, clips, overlayLayers, selectedAudio, audioName, audioVolume, audioDuration, videoDuration,
-        currentPosition, selectedClipIndex, originalAudioMuted, musicSpeed, musicPitch, overlayText, textSize, textColor, textShadow, textStartMs,
+        currentPosition, selectedClipIndex, originalAudioMuted, musicSpeed, musicPitch, extraAudioTracks, nextAudioTrackId, selectedAudioTrackId, overlayText, textSize, textColor, textShadow, textStartMs,
         textEndMs, textOffsetX, textOffsetY, nextClipId, nextLayerId, selectedLayerId) {
         if (selectedVideo != null && projectId.isNotBlank() && !restoringProject) {
             autoSaveLabel = "Guardando…"; delay(850); saveCurrentProject()
@@ -857,6 +900,7 @@ fun NexaCutApp() {
                                     clips = clips,
                                     overlayLayers = overlayLayers,
                                     audioUri = selectedAudio,
+                                     extraAudioTracks = extraAudioTracks,
                                      musicSpeed = musicSpeed,
                                      musicPitch = musicPitch,
                                     muteOriginalAudio = originalAudioMuted,
@@ -1405,6 +1449,10 @@ fun NexaCutApp() {
                     Text("TONO · ${String.format(Locale.US, "%.2f", musicPitch)}×", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Slider(value = musicPitch, onValueChange = { musicPitch = it }, valueRange = 0.5f..2f)
                     Text("La velocidad y el tono se aplican a la previsualización y al MP4 exportado.", color = MutedColor, fontSize = 9.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { extraAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Add, null); Text("Otra pista", fontSize = 10.sp) }
+                        Text("${extraAudioTracks.size} pistas extra", color = MutedColor, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = originalAudioMuted, onCheckedChange = {
                             originalAudioMuted = it
@@ -1414,6 +1462,45 @@ fun NexaCutApp() {
                         Text("Silenciar audio original del video", color = MutedColor, fontSize = 10.sp)
                     }
                     Text("Audio: ${formatTime(audioPlayer.currentPosition.coerceAtLeast(0L))} / ${formatTime(audioDuration)}", color = MutedColor, fontSize = 9.sp)
+                }
+            }
+
+            if (extraAudioTracks.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Text("PISTAS DE AUDIO ADICIONALES", color = AccentColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); Text("${extraAudioTracks.size} pistas", color = MutedColor, fontSize = 9.sp) }
+                    extraAudioTracks.forEach { track ->
+                        val selected = selectedAudioTrackId == track.id
+                        Column(Modifier.fillMaxWidth().border(if (selected) 1.dp else 0.dp, if (selected) AccentColor else Color.Transparent, RoundedCornerShape(9.dp)).background(Color(0xFF202B3B), RoundedCornerShape(9.dp)).padding(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.GraphicEq, null, tint = AccentColor, modifier = Modifier.size(18.dp))
+                                Text(track.name, color = Color.White, fontSize = 10.sp, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 6.dp).clickable { selectedAudioTrackId = track.id })
+                                Text("${formatTime(track.timelineStartMs)} · ${formatTime(track.durationMs)}", color = MutedColor, fontSize = 9.sp)
+                                IconButton(onClick = { extraAudioPlayers.remove(track.id)?.release(); extraAudioTracks = extraAudioTracks.filterNot { it.id == track.id }; if (selectedAudioTrackId == track.id) selectedAudioTrackId = -1 }) { Icon(Icons.Default.DeleteOutline, "Eliminar pista", tint = MutedColor) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs - 500L).coerceAtLeast(0L)) else it } }) { Text("−0.5s", fontSize = 9.sp) }
+                                TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs + 500L).coerceAtMost(timelineDuration)) else it } }) { Text("+0.5s", fontSize = 9.sp) }
+                                TextButton(onClick = {
+                                    if (currentPosition > track.timelineStartMs && currentPosition < track.timelineStartMs + track.durationMs) {
+                                        val left = currentPosition - track.timelineStartMs; val right = track.durationMs - left
+                                        val first = track.copy(durationMs = left, fadeOutMs = minOf(track.fadeOutMs, left))
+                                        val second = track.copy(id = nextAudioTrackId, timelineStartMs = currentPosition, sourceStartMs = track.sourceStartMs + left, durationMs = right, fadeInMs = 0L)
+                                        extraAudioTracks = extraAudioTracks.flatMap { if (it.id == track.id) listOf(first, second) else listOf(it) }; nextAudioTrackId++; selectedAudioTrackId = second.id
+                                        val player = ExoPlayer.Builder(context).build(); player.setMediaItem(MediaItem.fromUri(track.uri)); player.prepare(); player.pause(); extraAudioPlayers[second.id] = player
+                                    } else notice = "Coloca el cabezal dentro del fragmento para dividirlo."
+                                }) { Text("Dividir", fontSize = 9.sp) }
+                            }
+                            if (selected) {
+                                Text("VOLUMEN · ${(track.volume * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
+                                Slider(value = track.volume, onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(volume = value) else it } }, valueRange = 0f..1f)
+                                Text("FUNDIDO ENTRADA · ${formatTime(track.fadeInMs)}", color = MutedColor, fontSize = 9.sp)
+                                Slider(value = track.fadeInMs.toFloat(), onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(fadeInMs = value.toLong().coerceAtMost(it.durationMs / 2)) else it } }, valueRange = 0f..minOf(track.durationMs / 2, 5000L).toFloat())
+                                Text("FUNDIDO SALIDA · ${formatTime(track.fadeOutMs)}", color = MutedColor, fontSize = 9.sp)
+                                Slider(value = track.fadeOutMs.toFloat(), onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(fadeOutMs = value.toLong().coerceAtMost(it.durationMs / 2)) else it } }, valueRange = 0f..minOf(track.durationMs / 2, 5000L).toFloat())
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1781,6 +1868,7 @@ private object NexaCutExport {
         audioUri: Uri?,
         musicSpeed: Float,
         musicPitch: Float,
+        extraAudioTracks: List<AudioTrackClip>,
         muteOriginalAudio: Boolean,
         quality: Int,
         onProgress: (Int) -> Unit,
@@ -1945,9 +2033,23 @@ private object NexaCutExport {
             )
         }
 
+        extraAudioTracks.forEach { track ->
+            val sequenceBuilder = EditedMediaItemSequence.Builder(emptyList())
+            if (track.timelineStartMs > 0L) sequenceBuilder.addGap(track.timelineStartMs * 1000L)
+            val gainBuilder = DefaultGainProvider.Builder(track.volume)
+            if (track.fadeInMs > 0L) gainBuilder.addFadeAt(0L, track.fadeInMs * 1000L, DefaultGainProvider.FadeProvider { index, duration -> (index.toFloat() / duration.toFloat()).coerceIn(0f, 1f) })
+            if (track.fadeOutMs > 0L) gainBuilder.addFadeAt((track.durationMs - track.fadeOutMs).coerceAtLeast(0L) * 1000L, track.fadeOutMs * 1000L, DefaultGainProvider.FadeProvider { index, duration -> (1f - index.toFloat() / duration.toFloat()).coerceIn(0f, 1f) })
+            val clipMedia = MediaItem.Builder().setUri(track.uri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(track.sourceStartMs).setEndPositionMs(track.sourceStartMs + track.durationMs).build()).build()
+            val editedAudio = EditedMediaItem.Builder(clipMedia).setRemoveVideo(true).setEffects(Effects(listOf(GainProcessor(gainBuilder.build())), emptyList())).build()
+            sequenceBuilder.addItem(editedAudio)
+            val trackEnd = track.timelineStartMs + track.durationMs
+            if (trackEnd < totalDurationMs) sequenceBuilder.addGap((totalDurationMs - trackEnd) * 1000L)
+            sequences.add(sequenceBuilder.build())
+        }
+
         val hasVisualOverlays = stillOverlays.isNotEmpty()
         val hasVideoOverlays = videoLayers.isNotEmpty()
-        val needsComposition = audioUri != null || videoItems.size > 1 || hasVisualOverlays || hasVideoOverlays
+        val needsComposition = audioUri != null || extraAudioTracks.isNotEmpty() || videoItems.size > 1 || hasVisualOverlays || hasVideoOverlays
         val composition = if (needsComposition) {
             val builder = Composition.Builder(sequences)
             if (hasVisualOverlays) {

@@ -1704,11 +1704,7 @@ fun NexaCutApp() {
                         Spacer(Modifier.width(4.dp))
                         Text("Dividir", fontSize = 11.sp)
                     }
- {
-                        Icon(Icons.Default.Check, null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Aplicar", fontSize = 11.sp)
-                    }
+
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(

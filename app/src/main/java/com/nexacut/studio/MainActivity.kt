@@ -944,6 +944,7 @@ fun NexaCutApp() {
                                         context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
                                             .edit().remove("export_started_at").apply()
                                         isExporting = false
+                                        showExportDialog = false
                                         restorePreviewAfterExport(source)
                                         notice = "Error al exportar: $message"
                                         Toast.makeText(context, "No se pudo exportar el video.", Toast.LENGTH_LONG).show()

@@ -89,6 +89,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveMode()
+        installCrashRecorder()
+        showStoredCrashReport()
         reportPreviousExportExit()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -108,6 +110,53 @@ class MainActivity : ComponentActivity() {
         })
 
         setContent { NexaCutApp() }
+    }
+
+    private fun installCrashRecorder() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val report = buildString {
+                    append("ERROR NO CONTROLADO EN NEXACUT\\n")
+                    append("Hilo: ").append(thread.name).append("\\n")
+                    append("Tipo: ").append(error.javaClass.name).append("\\n")
+                    append("Mensaje: ").append(error.message ?: "(sin mensaje)").append("\\n\\n")
+                    error.printStackTrace(java.io.PrintWriter(this))
+                    var cause = error.cause
+                    var depth = 0
+                    while (cause != null && depth < 5) {
+                        append("\\nCAUSA ").append(depth + 1).append(": ")
+                            .append(cause.javaClass.name).append(": ")
+                            .append(cause.message ?: "(sin mensaje)").append("\\n")
+                        cause = cause.cause
+                        depth++
+                    }
+                }.take(12000)
+                getSharedPreferences("nexacut_diagnostics", MODE_PRIVATE)
+                    .edit().putString("uncaught_crash_report", report).commit()
+            } catch (_: Throwable) { }
+            if (previousHandler != null) previousHandler.uncaughtException(thread, error)
+            else android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
+
+    private fun showStoredCrashReport() {
+        val prefs = getSharedPreferences("nexacut_diagnostics", MODE_PRIVATE)
+        val report = prefs.getString("uncaught_crash_report", null) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Error técnico guardado")
+            .setMessage(report)
+            .setPositiveButton("Copiar diagnóstico") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Diagnóstico NexaCut", report))
+                Toast.makeText(this, "Diagnóstico copiado. Pégalo aquí en el chat.", Toast.LENGTH_LONG).show()
+                prefs.edit().remove("uncaught_crash_report").apply()
+            }
+            .setNegativeButton("Cerrar") { _, _ ->
+                prefs.edit().remove("uncaught_crash_report").apply()
+            }
+            .setOnCancelListener { prefs.edit().remove("uncaught_crash_report").apply() }
+            .show()
     }
 
     private fun reportPreviousExportExit() {

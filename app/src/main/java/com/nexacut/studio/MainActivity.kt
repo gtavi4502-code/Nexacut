@@ -1,6 +1,9 @@
 package com.nexacut.studio
 
 import android.net.Uri
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.os.Build
 import android.content.ContentValues
 import android.os.Environment
 import android.os.Handler
@@ -83,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableImmersiveMode()
+        reportPreviousExportExit()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -101,6 +105,29 @@ class MainActivity : ComponentActivity() {
         })
 
         setContent { NexaCutApp() }
+    }
+
+    private fun reportPreviousExportExit() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val prefs = getSharedPreferences("nexacut_diagnostics", MODE_PRIVATE)
+        val exportStartedAt = prefs.getLong("export_started_at", 0L)
+        if (exportStartedAt <= 0L) return
+        val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+        val previousExit = manager.getHistoricalProcessExitReasons(packageName, 0, 5)
+            .firstOrNull { it.timestamp >= exportStartedAt }
+        if (previousExit != null) {
+            val reason = when (previousExit.reason) {
+                ApplicationExitInfo.REASON_CRASH -> "cierre por excepción de la aplicación"
+                ApplicationExitInfo.REASON_CRASH_NATIVE -> "fallo nativo del codificador o sistema multimedia"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "Android cerró la aplicación por falta de memoria"
+                ApplicationExitInfo.REASON_ANR -> "la aplicación dejó de responder"
+                ApplicationExitInfo.REASON_SIGNALED -> "proceso terminado por una señal del sistema"
+                else -> "cierre del proceso (código ${previousExit.reason})"
+            }
+            val detail = previousExit.description?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""
+            Toast.makeText(this, "Diagnóstico de NexaCut: $reason$detail", Toast.LENGTH_LONG).show()
+            prefs.edit().remove("export_started_at").apply()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -343,6 +370,8 @@ fun NexaCutApp() {
                                 isExporting = true
                                 exportProgress = 0
                                 notice = "Preparando exportación MP4…"
+                                context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
+                                    .edit().putLong("export_started_at", System.currentTimeMillis()).commit()
                                 exoPlayer.pause()
                                 audioPlayer.pause()
                                 NexaCutExport.start(
@@ -354,12 +383,16 @@ fun NexaCutApp() {
                                     quality = exportQuality,
                                     onProgress = { exportProgress = it },
                                     onSuccess = { savedUri ->
+                                        context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
+                                            .edit().remove("export_started_at").apply()
                                         isExporting = false
                                         exportProgress = 100
                                         notice = "Video exportado correctamente a la galería."
                                         Toast.makeText(context, "MP4 guardado en Movies/NexaCut", Toast.LENGTH_LONG).show()
                                     },
                                     onFailure = { message ->
+                                        context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
+                                            .edit().remove("export_started_at").apply()
                                         isExporting = false
                                         notice = "Error al exportar: $message"
                                         Toast.makeText(context, "No se pudo exportar el video.", Toast.LENGTH_LONG).show()

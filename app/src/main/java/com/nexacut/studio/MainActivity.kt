@@ -1,6 +1,26 @@
 package com.nexacut.studio
 
 import android.net.Uri
+import android.content.ContentValues
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.effect.Presentation
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import android.provider.OpenableColumns
 import android.os.Bundle
 import android.widget.Toast
@@ -129,6 +149,10 @@ fun NexaCutApp() {
     var overlayLayers by remember { mutableStateOf<List<OverlayLayer>>(emptyList()) }
     var selectedLayerId by remember { mutableIntStateOf(-1) }
     var nextLayerId by remember { mutableIntStateOf(1) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportQuality by remember { mutableIntStateOf(1080) }
+    var isExporting by remember { mutableStateOf(false) }
+    var exportProgress by remember { mutableIntStateOf(0) }
 
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
@@ -281,11 +305,73 @@ fun NexaCutApp() {
                     Text("NEXACUT", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
                     Text("Tu creatividad. Sin límites.", color = MutedColor, fontSize = 11.sp)
                 }
-                FilledTonalButton(onClick = { notice = "La exportación MP4 se añadirá en una próxima versión." }) {
+                FilledTonalButton(onClick = { showExportDialog = true }, enabled = selectedVideo != null && !isExporting) {
                     Icon(Icons.Default.FileUpload, null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Exportar")
+                    Text(if (isExporting) "Exportando…" else "Exportar")
                 }
+            }
+
+            if (showExportDialog) {
+                AlertDialog(
+                    onDismissRequest = { if (!isExporting) showExportDialog = false },
+                    title = { Text(if (isExporting) "Exportando video" else "Exportar proyecto") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (isExporting) {
+                                LinearProgressIndicator(progress = { exportProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                                Text("$exportProgress% · Mantén NexaCut abierto mientras se procesa.", color = MutedColor, fontSize = 12.sp)
+                            } else {
+                                Text("Elige la resolución del archivo MP4.", color = MutedColor)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = exportQuality == 720, onClick = { exportQuality = 720 })
+                                    Text("HD · 720p")
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = exportQuality == 1080, onClick = { exportQuality = 1080 })
+                                    Text("Full HD · 1080p")
+                                }
+                                Text("Se exportarán los segmentos en su orden actual. La música añadida se incorporará como pista de fondo y puedes silenciar el audio original. Los textos e imágenes/stickers aún no se incrustan en esta primera fase.", color = MutedColor, fontSize = 11.sp)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (!isExporting) TextButton(onClick = {
+                            val source = selectedVideo
+                            if (source != null) {
+                                showExportDialog = false
+                                isExporting = true
+                                exportProgress = 0
+                                notice = "Preparando exportación MP4…"
+                                exoPlayer.pause()
+                                audioPlayer.pause()
+                                NexaCutExport.start(
+                                    context = context,
+                                    videoUri = source,
+                                    clips = clips,
+                                    audioUri = selectedAudio,
+                                    muteOriginalAudio = originalAudioMuted,
+                                    quality = exportQuality,
+                                    onProgress = { exportProgress = it },
+                                    onSuccess = { savedUri ->
+                                        isExporting = false
+                                        exportProgress = 100
+                                        notice = "Video exportado correctamente a la galería."
+                                        Toast.makeText(context, "MP4 guardado en Movies/NexaCut", Toast.LENGTH_LONG).show()
+                                    },
+                                    onFailure = { message ->
+                                        isExporting = false
+                                        notice = "Error al exportar: $message"
+                                        Toast.makeText(context, "No se pudo exportar el video.", Toast.LENGTH_LONG).show()
+                                    }
+                                )
+                            }
+                        }) { Text("Comenzar exportación") }
+                    },
+                    dismissButton = {
+                        if (!isExporting) TextButton(onClick = { showExportDialog = false }) { Text("Cancelar") }
+                    }
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -749,4 +835,127 @@ fun NexaCutApp() {
 private fun formatTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
+
+@OptIn(UnstableApi::class)
+private object NexaCutExport {
+    fun start(
+        context: android.content.Context,
+        videoUri: Uri,
+        clips: List<VideoClip>,
+        audioUri: Uri?,
+        muteOriginalAudio: Boolean,
+        quality: Int,
+        onProgress: (Int) -> Unit,
+        onSuccess: (Uri) -> Unit,
+        onFailure: (String) -> Unit
+    ) {
+        val validClips = clips.filter { it.endMs > it.startMs }
+        val sourceClips = if (validClips.isEmpty()) listOf(VideoClip(0, 0L, 0L)) else validClips
+        val width = if (quality >= 1080) 1920 else 1280
+        val height = if (quality >= 1080) 1080 else 720
+        val videoItems = sourceClips.map { clip ->
+            val mediaBuilder = MediaItem.Builder().setUri(videoUri)
+            if (clip.endMs > clip.startMs) {
+                mediaBuilder.setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.startMs)
+                        .setEndPositionMs(clip.endMs)
+                        .build()
+                )
+            }
+            val presentation = Presentation.createForWidthAndHeight(
+                width, height, Presentation.LAYOUT_SCALE_TO_FIT
+            )
+            EditedMediaItem.Builder(mediaBuilder.build())
+                .setRemoveAudio(muteOriginalAudio)
+                .setEffects(Effects(emptyList(), listOf(presentation)))
+                .build()
+        }
+        val videoSequence = EditedMediaItemSequence.withAudioAndVideoFrom(videoItems)
+        val sequences = mutableListOf(videoSequence)
+        if (audioUri != null) {
+            val musicItem = EditedMediaItem.Builder(MediaItem.fromUri(audioUri))
+                .setRemoveVideo(true)
+                .build()
+            val musicSequence = EditedMediaItemSequence.withAudioFrom(listOf(musicItem))
+                .buildUpon()
+                .setIsLooping(true)
+                .build()
+            sequences.add(musicSequence)
+        }
+        val composition = Composition.Builder(*sequences.toTypedArray()).build()
+        val tempFile = File(context.cacheDir, "nexacut_export_${System.currentTimeMillis()}.mp4")
+        val handler = Handler(Looper.getMainLooper())
+        var finished = false
+        lateinit var transformer: Transformer
+        val progressHolder = ProgressHolder()
+        val progressTask = object : Runnable {
+            override fun run() {
+                if (finished) return
+                if (transformer.getProgress(progressHolder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress(progressHolder.progress.coerceIn(0, 99))
+                }
+                handler.postDelayed(this, 450L)
+            }
+        }
+        val listener = object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                finished = true
+                handler.removeCallbacks(progressTask)
+                try {
+                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.DISPLAY_NAME, "NexaCut_$timestamp.mp4")
+                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                        if (android.os.Build.VERSION.SDK_INT >= 29) {
+                            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/NexaCut")
+                            put(MediaStore.Video.Media.IS_PENDING, 1)
+                        }
+                    }
+                    val outputUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("Android no permitió crear el archivo de video.")
+                    try {
+                        context.contentResolver.openOutputStream(outputUri)?.use { output ->
+                            tempFile.inputStream().use { input -> input.copyTo(output) }
+                        } ?: throw IllegalStateException("No se pudo escribir el archivo MP4.")
+                        if (android.os.Build.VERSION.SDK_INT >= 29) {
+                            val publish = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                            context.contentResolver.update(outputUri, publish, null, null)
+                        }
+                        tempFile.delete()
+                        onProgress(100)
+                        onSuccess(outputUri)
+                    } catch (error: Exception) {
+                        context.contentResolver.delete(outputUri, null, null)
+                        throw error
+                    }
+                } catch (error: Exception) {
+                    tempFile.delete()
+                    onFailure(error.localizedMessage ?: "No se pudo guardar el MP4.")
+                }
+            }
+
+            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                finished = true
+                handler.removeCallbacks(progressTask)
+                tempFile.delete()
+                onFailure(exportException.localizedMessage ?: "Falló el procesamiento multimedia.")
+            }
+        }
+        try {
+            transformer = Transformer.Builder(context)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .addListener(listener)
+                .build()
+            transformer.start(composition, tempFile.absolutePath)
+            handler.post(progressTask)
+        } catch (error: Exception) {
+            finished = true
+            tempFile.delete()
+            onFailure(error.localizedMessage ?: "No se pudo iniciar la exportación.")
+        }
+    }
 }

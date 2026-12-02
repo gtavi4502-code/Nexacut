@@ -108,6 +108,8 @@ fun NexaCutApp() {
     var isPlaying by remember { mutableStateOf(false) }
     var clips by remember { mutableStateOf<List<VideoClip>>(emptyList()) }
     var selectedClipIndex by remember { mutableIntStateOf(0) }
+    var undoClips by remember { mutableStateOf<List<VideoClip>?>(null) }
+    var undoSelectedClipIndex by remember { mutableIntStateOf(0) }
     var nextClipId by remember { mutableIntStateOf(2) }
     var trimRange by remember { mutableStateOf(0f..1f) }
     var notice by remember { mutableStateOf("Importa un video para comenzar a editar.") }
@@ -198,6 +200,8 @@ fun NexaCutApp() {
             } catch (_: SecurityException) { }
             selectedVideo = uri
             clips = emptyList()
+            undoClips = null
+            undoSelectedClipIndex = 0
             selectedClipIndex = 0
             nextClipId = 2
             notice = "Video importado. Ya puedes dividirlo y recortarlo."
@@ -508,12 +512,14 @@ fun NexaCutApp() {
                     OutlinedButton(
                         onClick = {
                             if (clips.size > 1 && selectedClipIndex in clips.indices) {
+                                undoClips = clips.toList()
+                                undoSelectedClipIndex = selectedClipIndex
                                 val updated = clips.toMutableList()
                                 updated.removeAt(selectedClipIndex)
                                 val newIndex = selectedClipIndex.coerceAtMost(updated.lastIndex)
                                 clips = updated
                                 loadPlaylist(updated, newIndex, 0L)
-                                notice = "Segmento eliminado. Los demás clips se conservaron."
+                                notice = "Segmento eliminado. Puedes recuperarlo con Deshacer."
                             } else {
                                 notice = "Debe quedar al menos un segmento en la línea de tiempo."
                             }
@@ -528,11 +534,32 @@ fun NexaCutApp() {
                     }
                     OutlinedButton(
                         onClick = {
+                            val previous = undoClips
+                            if (previous != null) {
+                                val restoreIndex = undoSelectedClipIndex.coerceIn(previous.indices)
+                                clips = previous
+                                loadPlaylist(previous, restoreIndex, 0L)
+                                selectedClipIndex = restoreIndex
+                                undoClips = null
+                                notice = "Eliminación deshecha. Se restauró el segmento."
+                            }
+                        },
+                        enabled = undoClips != null,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Undo, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Deshacer", fontSize = 11.sp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
                             if (selectedClipIndex > 0) {
                                 val updated = clips.toMutableList()
                                 val item = updated.removeAt(selectedClipIndex)
                                 val newIndex = selectedClipIndex - 1
-                                updated.add(newIndex, item)
                                 clips = updated
                                 loadPlaylist(updated, newIndex)
                                 notice = "Clip movido hacia la izquierda."
@@ -548,7 +575,6 @@ fun NexaCutApp() {
                                 val updated = clips.toMutableList()
                                 val item = updated.removeAt(selectedClipIndex)
                                 val newIndex = selectedClipIndex + 1
-                                updated.add(newIndex, item)
                                 clips = updated
                                 loadPlaylist(updated, newIndex)
                                 notice = "Clip movido hacia la derecha."

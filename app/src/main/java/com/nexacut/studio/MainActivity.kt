@@ -248,7 +248,7 @@ private fun AudioTrackClip.volumeAt(offsetMs: Long): Float {
     val frames = volumeKeyframes.sortedBy { it.offsetMs }
     val before = frames.lastOrNull { it.offsetMs <= offsetMs }
     val after = frames.firstOrNull { it.offsetMs >= offsetMs }
-    if (before == null) return frames.first().volume
+    if (before == null) return volume
     if (after == null || after.offsetMs == before.offsetMs) return before.volume
     val t = ((offsetMs - before.offsetMs).toFloat() / (after.offsetMs - before.offsetMs).toFloat()).coerceIn(0f, 1f)
     return before.volume + (after.volume - before.volume) * t
@@ -1820,10 +1820,10 @@ fun NexaCutApp() {
                                 val trackElapsed = (timelinePosition - track.timelineStartMs).coerceIn(0L, track.durationMs)
                                 val hasVolumeKeyframe = track.volumeKeyframes.any { kotlin.math.abs(it.offsetMs - trackElapsed) <= 80L }
                                 Text("VOLUMEN · ${(track.volumeAt(trackElapsed) * 100).toInt()}%", color = MutedColor, fontSize = 9.sp)
-                                Slider(value = track.volumeAt(trackElapsed), onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { item -> if (item.id == track.id) item.copy(volume = value) else item } }, valueRange = 0f..1f)
+                                Slider(value = track.volumeAt(trackElapsed), onValueChange = { value -> extraAudioTracks = extraAudioTracks.map { item -> if (item.id == track.id) { if (item.volumeKeyframes.isEmpty()) item.copy(volume = value) else item.copy(volumeKeyframes = (item.volumeKeyframes.filterNot { kotlin.math.abs(it.offsetMs - trackElapsed) <= 80L } + AudioVolumeKeyframe(trackElapsed, value)).sortedBy { it.offsetMs }) } else item } }, valueRange = 0f..1f)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedButton(onClick = {
-                                        val frame = AudioVolumeKeyframe(trackElapsed, track.volume)
+                                        val frame = AudioVolumeKeyframe(trackElapsed, track.volumeAt(trackElapsed))
                                         extraAudioTracks = extraAudioTracks.map { item -> if (item.id == track.id) item.copy(volumeKeyframes = (item.volumeKeyframes.filterNot { kotlin.math.abs(it.offsetMs - trackElapsed) <= 80L } + frame).sortedBy { it.offsetMs }) else item }
                                         notice = "Punto de volumen guardado en ${formatTime(timelinePosition)}."
                                     }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Añadir punto", fontSize = 9.sp) }

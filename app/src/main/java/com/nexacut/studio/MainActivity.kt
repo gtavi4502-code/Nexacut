@@ -680,16 +680,17 @@ fun NexaCutApp() {
                         update = { it.player = exoPlayer }
                     )
                     overlayLayers.forEach { layer ->
+                        val previewLayer = layer.atKeyframeTime(timelinePosition)
                         if (currentPosition in layer.startMs..layer.endMs) {
-                            if (layer.isVideo && layer.uri != null) {
+                            if (previewLayer.isVideo && previewLayer.uri != null) {
                                 OverlayVideoPreview(
-                                    layer = layer,
+                                    layer = previewLayer,
                                     currentPosition = currentPosition,
                                     isPlaying = isPlaying,
                                     modifier = Modifier.align(Alignment.TopStart)
-                                        .offset(x = layer.x.dp, y = layer.y.dp)
-                                        .size(layer.size.dp)
-                                        .graphicsLayer(rotationZ = layer.rotation)
+                                        .offset(x = previewLayer.x.dp, y = previewLayer.y.dp)
+                                        .size(previewLayer.size.dp)
+                                        .graphicsLayer(rotationZ = previewLayer.rotation, alpha = previewLayer.opacity)
                                         .pointerInput(layer.id) {
                                             detectDragGestures { change, dragAmount ->
                                                 change.consume()
@@ -702,15 +703,15 @@ fun NexaCutApp() {
                                             }
                                         }
                                 )
-                            } else if (layer.emoji != null) {
-                                Text(layer.emoji, fontSize = layer.size.sp, modifier = Modifier.align(Alignment.TopStart).offset(x = layer.x.dp, y = layer.y.dp).graphicsLayer(rotationZ = layer.rotation).pointerInput(layer.id) {
+                            } else if (previewLayer.emoji != null) {
+                                Text(previewLayer.emoji, fontSize = previewLayer.size.sp, modifier = Modifier.align(Alignment.TopStart).offset(x = previewLayer.x.dp, y = previewLayer.y.dp).graphicsLayer(rotationZ = previewLayer.rotation, alpha = previewLayer.opacity).pointerInput(layer.id) {
                                     detectDragGestures { change, dragAmount ->
                                         change.consume()
                                         overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.copy(x = (item.x + dragAmount.x / density).coerceIn(0f, 320f), y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)) else item }
                                     }
                                 })
-                            } else if (layer.uri != null) {
-                                val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, layer.uri) {
+                            } else if (previewLayer.uri != null) {
+                                val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, previewLayer.uri) {
                                     value = withContext(Dispatchers.IO) {
                                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                         context.contentResolver.openInputStream(layer.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -724,7 +725,7 @@ fun NexaCutApp() {
                                     }
                                 }
                                 bitmap?.let { image ->
-                                    Image(bitmap = image, contentDescription = layer.label, contentScale = ContentScale.Fit, modifier = Modifier.align(Alignment.TopStart).offset(x = layer.x.dp, y = layer.y.dp).size(layer.size.dp).graphicsLayer(rotationZ = layer.rotation).pointerInput(layer.id) {
+                                    Image(bitmap = image, contentDescription = previewLayer.label, contentScale = ContentScale.Fit, modifier = Modifier.align(Alignment.TopStart).offset(x = previewLayer.x.dp, y = previewLayer.y.dp).size(previewLayer.size.dp).graphicsLayer(rotationZ = previewLayer.rotation, alpha = previewLayer.opacity).pointerInput(layer.id) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
                                             overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.copy(x = (item.x + dragAmount.x / density).coerceIn(0f, 320f), y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)) else item }

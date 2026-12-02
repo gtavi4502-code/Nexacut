@@ -53,6 +53,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import android.graphics.BitmapFactory
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -642,12 +643,12 @@ fun NexaCutApp() {
             } else audioPlayer.pause()
             extraAudioTracks.forEach { track ->
                 val player = extraAudioPlayers[track.id]
-                val active = currentPosition >= track.timelineStartMs && currentPosition < track.timelineStartMs + track.durationMs
+                val active = timelinePosition >= track.timelineStartMs && timelinePosition < track.timelineStartMs + track.durationMs
                 if (player != null && active) {
-                    val expected = (track.sourceStartMs + currentPosition - track.timelineStartMs).coerceAtLeast(0L)
+                    val expected = (track.sourceStartMs + timelinePosition - track.timelineStartMs).coerceAtLeast(0L)
                     if (kotlin.math.abs(player.currentPosition - expected) > 350L) player.seekTo(expected)
-                    val elapsed = currentPosition - track.timelineStartMs
-                    val remaining = track.timelineStartMs + track.durationMs - currentPosition
+                    val elapsed = timelinePosition - track.timelineStartMs
+                    val remaining = track.timelineStartMs + track.durationMs - timelinePosition
                     val fadeInGain = if (track.fadeInMs > 0L) (elapsed.toFloat() / track.fadeInMs).coerceIn(0f, 1f) else 1f
                     val fadeOutGain = if (track.fadeOutMs > 0L) (remaining.toFloat() / track.fadeOutMs).coerceIn(0f, 1f) else 1f
                     player.volume = track.volume * minOf(fadeInGain, fadeOutGain)
@@ -1486,8 +1487,8 @@ fun NexaCutApp() {
                                 TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs - 500L).coerceAtLeast(0L)) else it } }) { Text("−0.5s", fontSize = 9.sp) }
                                 TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs + 500L).coerceAtMost(timelineDuration)) else it } }) { Text("+0.5s", fontSize = 9.sp) }
                                 TextButton(onClick = {
-                                    if (currentPosition > track.timelineStartMs && currentPosition < track.timelineStartMs + track.durationMs) {
-                                        val left = currentPosition - track.timelineStartMs; val right = track.durationMs - left
+                                    if (timelinePosition > track.timelineStartMs && timelinePosition < track.timelineStartMs + track.durationMs) {
+                                        val left = timelinePosition - track.timelineStartMs; val right = track.durationMs - left
                                         val first = track.copy(durationMs = left, fadeOutMs = minOf(track.fadeOutMs, left))
                                         val second = track.copy(id = nextAudioTrackId, timelineStartMs = currentPosition, sourceStartMs = track.sourceStartMs + left, durationMs = right, fadeInMs = 0L)
                                         extraAudioTracks = extraAudioTracks.flatMap { if (it.id == track.id) listOf(first, second) else listOf(it) }; nextAudioTrackId++; selectedAudioTrackId = second.id

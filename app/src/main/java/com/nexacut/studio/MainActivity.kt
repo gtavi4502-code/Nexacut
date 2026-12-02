@@ -907,7 +907,6 @@ fun NexaCutApp() {
                         if (!isExporting) TextButton(onClick = {
                             val source = selectedVideo
                             if (source != null) {
-                                showExportDialog = false
                                 isExporting = true
                                 exportProgress = 0
                                 exportStartedAtMs = System.currentTimeMillis()
@@ -935,6 +934,7 @@ fun NexaCutApp() {
                                         context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
                                             .edit().remove("export_started_at").apply()
                                         isExporting = false
+                                        showExportDialog = false
                                         restorePreviewAfterExport(source)
                                         exportProgress = 100
                                         notice = "Video exportado correctamente a la galería."

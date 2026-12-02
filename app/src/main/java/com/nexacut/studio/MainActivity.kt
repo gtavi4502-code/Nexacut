@@ -1513,12 +1513,12 @@ private class TimedBitmapOverlay(
     private val bitmap: Bitmap,
     private val startUs: Long,
     private val endUs: Long,
-    private val activeSettings: OverlaySettings
+    private val settingsAt: (Long) -> OverlaySettings
 ) : BitmapOverlay() {
     private val hiddenSettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
     override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
-        if (presentationTimeUs in startUs..endUs) activeSettings else hiddenSettings
+        if (presentationTimeUs in startUs..endUs) settingsAt(presentationTimeUs) else hiddenSettings
 }
 
 private fun formatTime(milliseconds: Long): String {
@@ -1625,15 +1625,21 @@ private object NexaCutExport {
                 val centerX = (((layer.x + layer.size / 2f) / 360f) * 2f - 1f).coerceIn(-1f, 1f)
                 val centerY = (1f - ((layer.y + layer.size / 2f) / 202f) * 2f).coerceIn(-1f, 1f)
                 val scale = (layer.size / 360f).coerceIn(0.03f, 0.9f)
-                val settings = StaticOverlaySettings.Builder()
-                    .setScale(scale, scale)
-                    .setOverlayFrameAnchor(0f, 0f)
-                    .setBackgroundFrameAnchor(centerX, centerY)
-                    .setRotationDegrees(layer.rotation)
-                    .build()
                 mappedRanges(layer.startMs, layer.endMs).forEach { range ->
                     stillOverlays.add(
-                        TimedBitmapOverlay(bitmap, range.first * 1000L, range.second * 1000L, settings)
+                        TimedBitmapOverlay(bitmap, range.first * 1000L, range.second * 1000L) { presentationTimeUs ->
+                            val animated = layer.atKeyframeTime(presentationTimeUs / 1000L)
+                            val animatedCenterX = (((animated.x + animated.size / 2f) / 360f) * 2f - 1f).coerceIn(-1f, 1f)
+                            val animatedCenterY = (1f - ((animated.y + animated.size / 2f) / 202f) * 2f).coerceIn(-1f, 1f)
+                            val animatedScale = (animated.size / 360f).coerceIn(0.03f, 0.9f)
+                            StaticOverlaySettings.Builder()
+                                .setScale(animatedScale, animatedScale)
+                                .setOverlayFrameAnchor(0f, 0f)
+                                .setBackgroundFrameAnchor(animatedCenterX, animatedCenterY)
+                                .setRotationDegrees(animated.rotation)
+                                .setAlphaScale(animated.opacity)
+                                .build()
+                        }
                     )
                 }
             }
@@ -1702,14 +1708,16 @@ private object NexaCutExport {
                     override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
                         val layer = videoLayers.getOrNull(inputId - 1)
                             ?: return StaticOverlaySettings.Builder().build()
-                        val centerX = (((layer.x + layer.size / 2f) / 360f) * 2f - 1f).coerceIn(-1f, 1f)
-                        val centerY = (1f - ((layer.y + layer.size / 2f) / 202f) * 2f).coerceIn(-1f, 1f)
-                        val scale = (layer.size / 360f).coerceIn(0.03f, 0.9f)
+                        val animated = layer.atKeyframeTime(presentationTimeUs / 1000L)
+                        val centerX = (((animated.x + animated.size / 2f) / 360f) * 2f - 1f).coerceIn(-1f, 1f)
+                        val centerY = (1f - ((animated.y + animated.size / 2f) / 202f) * 2f).coerceIn(-1f, 1f)
+                        val scale = (animated.size / 360f).coerceIn(0.03f, 0.9f)
                         return StaticOverlaySettings.Builder()
                             .setScale(scale, scale)
                             .setOverlayFrameAnchor(0f, 0f)
                             .setBackgroundFrameAnchor(centerX, centerY)
-                            .setRotationDegrees(layer.rotation)
+                            .setRotationDegrees(animated.rotation)
+                            .setAlphaScale(animated.opacity)
                             .build()
                     }
                 })

@@ -28,6 +28,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.RgbFilter
@@ -112,9 +113,10 @@ private val PanelColor = Color(0xFF151B27)
 private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
-private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
+private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long, val speed: Float = 1f)
+private data class AudioVolumeKeyframe(val offsetMs: Long, val volume: Float)
 private data class ClipTransition(val leftClipId: Int, val rightClipId: Int, val type: String = "Fundido a negro", val durationMs: Long = 600L)
-private data class AudioTrackClip(val id: Int, val uri: Uri, val name: String, val timelineStartMs: Long, val sourceStartMs: Long, val durationMs: Long, val volume: Float = 0.8f, val fadeInMs: Long = 0L, val fadeOutMs: Long = 0L, val waveform: List<Float> = emptyList())
+private data class AudioTrackClip(val id: Int, val uri: Uri, val name: String, val timelineStartMs: Long, val sourceStartMs: Long, val durationMs: Long, val volume: Float = 0.8f, val fadeInMs: Long = 0L, val fadeOutMs: Long = 0L, val waveform: List<Float> = emptyList(), val volumeKeyframes: List<AudioVolumeKeyframe> = emptyList())
 
 
 private fun decodeAudioWaveform(context: android.content.Context, uri: Uri, barCount: Int = 72): List<Float> {
@@ -240,6 +242,17 @@ private object NexaCutProjectStore {
     }
 }
 private data class LayerKeyframe(val timeMs: Long, val x: Float, val y: Float, val size: Float, val rotation: Float, val opacity: Float)
+
+private fun AudioTrackClip.volumeAt(offsetMs: Long): Float {
+    if (volumeKeyframes.isEmpty()) return volume
+    val frames = volumeKeyframes.sortedBy { it.offsetMs }
+    val before = frames.lastOrNull { it.offsetMs <= offsetMs }
+    val after = frames.firstOrNull { it.offsetMs >= offsetMs }
+    if (before == null) return frames.first().volume
+    if (after == null || after.offsetMs == before.offsetMs) return before.volume
+    val t = ((offsetMs - before.offsetMs).toFloat() / (after.offsetMs - before.offsetMs).toFloat()).coerceIn(0f, 1f)
+    return before.volume + (after.volume - before.volume) * t
+}
 private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false, val sourceDurationMs: Long = 0L, val chromaEnabled: Boolean = false, val chromaColor: Int = android.graphics.Color.GREEN, val chromaTolerance: Float = 0.22f, val chromaSoftness: Float = 0.08f, val opacity: Float = 1f, val keyframes: List<LayerKeyframe> = emptyList())
 
 private fun OverlayLayer.atKeyframeTime(timeMs: Long): OverlayLayer {
@@ -249,7 +262,8 @@ private fun OverlayLayer.atKeyframeTime(timeMs: Long): OverlayLayer {
     val after = frames.firstOrNull { it.timeMs >= timeMs }
     if (before == null) return copy(x = frames.first().x, y = frames.first().y, size = frames.first().size, rotation = frames.first().rotation, opacity = frames.first().opacity)
     if (after == null || after.timeMs == before.timeMs) return copy(x = before.x, y = before.y, size = before.size, rotation = before.rotation, opacity = before.opacity)
-    val fraction = ((timeMs - before.timeMs).toFloat() / (after.timeMs - before.timeMs).toFloat()).coerceIn(0f, 1f)
+    val rawFraction = ((timeMs - before.timeMs).toFloat() / (after.timeMs - before.timeMs).toFloat()).coerceIn(0f, 1f)
+    val fraction = rawFraction * rawFraction * (3f - 2f * rawFraction)
     fun mix(a: Float, b: Float) = a + (b - a) * fraction
     return copy(x = mix(before.x, after.x), y = mix(before.y, after.y), size = mix(before.size, after.size), rotation = mix(before.rotation, after.rotation), opacity = mix(before.opacity, after.opacity))
 }
@@ -764,6 +778,8 @@ fun NexaCutApp() {
                 currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
             isPlaying = exoPlayer.isPlaying
+            val activeSpeed = clips.getOrNull(selectedClipIndex)?.speed ?: 1f
+            if (exoPlayer.playbackParameters.speed != activeSpeed) exoPlayer.playbackParameters = PlaybackParameters(activeSpeed)
             if (selectedAudio != null && selectedVideo != null) {
                 val target = currentPosition.coerceAtLeast(0L)
                 val audioPosition = audioPlayer.currentPosition.coerceAtLeast(0L)
@@ -787,7 +803,7 @@ fun NexaCutApp() {
                     val remaining = track.timelineStartMs + track.durationMs - latestTimelinePosition
                     val fadeInGain = if (track.fadeInMs > 0L) (elapsed.toFloat() / track.fadeInMs).coerceIn(0f, 1f) else 1f
                     val fadeOutGain = if (track.fadeOutMs > 0L) (remaining.toFloat() / track.fadeOutMs).coerceIn(0f, 1f) else 1f
-                    player.volume = track.volume * minOf(fadeInGain, fadeOutGain)
+                    player.volume = track.volumeAt(elapsed) * minOf(fadeInGain, fadeOutGain)
                     if (exoPlayer.isPlaying && !player.isPlaying) player.play() else if (!exoPlayer.isPlaying && player.isPlaying) player.pause()
                 } else if (player?.isPlaying == true) player.pause()
             }
@@ -829,6 +845,7 @@ fun NexaCutApp() {
             clipJson.put("id", videoClip.id)
             clipJson.put("startMs", videoClip.startMs)
             clipJson.put("endMs", videoClip.endMs)
+            clipJson.put("speed", videoClip.speed.toDouble())
             clipArray.put(clipJson)
         }
         json.put("clips", clipArray)
@@ -836,7 +853,13 @@ fun NexaCutApp() {
         clipTransitions.forEach { transitionArray.put(org.json.JSONObject().put("leftClipId", it.leftClipId).put("rightClipId", it.rightClipId).put("type", it.type).put("durationMs", it.durationMs)) }
         json.put("clipTransitions", transitionArray)
         val audioTrackArray = org.json.JSONArray()
-        extraAudioTracks.forEach { track -> audioTrackArray.put(org.json.JSONObject().put("id", track.id).put("uri", track.uri.toString()).put("name", track.name).put("timelineStartMs", track.timelineStartMs).put("sourceStartMs", track.sourceStartMs).put("durationMs", track.durationMs).put("volume", track.volume.toDouble()).put("fadeInMs", track.fadeInMs).put("fadeOutMs", track.fadeOutMs)) }
+        extraAudioTracks.forEach { track ->
+            val item = org.json.JSONObject().put("id", track.id).put("uri", track.uri.toString()).put("name", track.name).put("timelineStartMs", track.timelineStartMs).put("sourceStartMs", track.sourceStartMs).put("durationMs", track.durationMs).put("volume", track.volume.toDouble()).put("fadeInMs", track.fadeInMs).put("fadeOutMs", track.fadeOutMs)
+            val automation = org.json.JSONArray()
+            track.volumeKeyframes.forEach { frame -> automation.put(org.json.JSONObject().put("offsetMs", frame.offsetMs).put("volume", frame.volume.toDouble())) }
+            item.put("volumeKeyframes", automation)
+            audioTrackArray.put(item)
+        }
         json.put("extraAudioTracks", audioTrackArray)
         val layerArray = org.json.JSONArray()
         overlayLayers.forEach { layer ->
@@ -891,7 +914,14 @@ fun NexaCutApp() {
             musicPitch = json.optDouble("musicPitch", 1.0).toFloat().coerceIn(0.5f, 2f)
             nextAudioTrackId = json.optInt("nextAudioTrackId", 1); selectedAudioTrackId = json.optInt("selectedAudioTrackId", -1)
             val savedTracks = json.optJSONArray("extraAudioTracks") ?: org.json.JSONArray()
-            extraAudioTracks = (0 until savedTracks.length()).mapNotNull { i -> savedTracks.optJSONObject(i)?.let { item -> val uriText = item.optString("uri", ""); if (uriText.isBlank()) null else AudioTrackClip(item.optInt("id"), Uri.parse(uriText), item.optString("name", "Audio"), item.optLong("timelineStartMs"), item.optLong("sourceStartMs"), item.optLong("durationMs").coerceAtLeast(1L), item.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f), item.optLong("fadeInMs"), item.optLong("fadeOutMs")) } }
+            extraAudioTracks = (0 until savedTracks.length()).mapNotNull { i -> savedTracks.optJSONObject(i)?.let { item ->
+                val uriText = item.optString("uri", "")
+                if (uriText.isBlank()) null else {
+                    val automation = item.optJSONArray("volumeKeyframes") ?: org.json.JSONArray()
+                    val frames = (0 until automation.length()).mapNotNull { j -> automation.optJSONObject(j)?.let { AudioVolumeKeyframe(it.optLong("offsetMs").coerceIn(0L, item.optLong("durationMs")), it.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f)) } }
+                    AudioTrackClip(item.optInt("id"), Uri.parse(uriText), item.optString("name", "Audio"), item.optLong("timelineStartMs"), item.optLong("sourceStartMs"), item.optLong("durationMs").coerceAtLeast(1L), item.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f), item.optLong("fadeInMs"), item.optLong("fadeOutMs"), volumeKeyframes = frames)
+                }
+            } }
             extraAudioPlayers.values.forEach { it.release() }; extraAudioPlayers.clear()
             extraAudioTracks.forEach { track -> val player = ExoPlayer.Builder(context).build(); player.setMediaItem(MediaItem.fromUri(track.uri)); player.prepare(); player.pause(); extraAudioPlayers[track.id] = player }
             originalAudioMuted = json.optBoolean("originalAudioMuted", false); overlayText = json.optString("overlayText", "")
@@ -900,7 +930,7 @@ fun NexaCutApp() {
             textOffsetX = json.optDouble("textOffsetX", 24.0).toFloat(); textOffsetY = json.optDouble("textOffsetY", 24.0).toFloat()
             nextClipId = json.optInt("nextClipId", 2); nextLayerId = json.optInt("nextLayerId", 1); selectedLayerId = json.optInt("selectedLayerId", -1)
             val clipArray = json.optJSONArray("clips") ?: org.json.JSONArray()
-            clips = (0 until clipArray.length()).mapNotNull { i -> clipArray.optJSONObject(i)?.let { VideoClip(it.optInt("id"), it.optLong("startMs"), it.optLong("endMs")) } }
+            clips = (0 until clipArray.length()).mapNotNull { i -> clipArray.optJSONObject(i)?.let { VideoClip(it.optInt("id"), it.optLong("startMs"), it.optLong("endMs"), it.optDouble("speed", 1.0).toFloat().coerceIn(0.25f, 3f)) } }
             val savedTransitions = json.optJSONArray("clipTransitions") ?: org.json.JSONArray()
             clipTransitions = (0 until savedTransitions.length()).mapNotNull { i -> savedTransitions.optJSONObject(i)?.let { ClipTransition(it.optInt("leftClipId"), it.optInt("rightClipId"), it.optString("type", "Fundido a negro"), it.optLong("durationMs", 600L).coerceIn(200L, 2000L)) } }.filter { t -> clips.zipWithNext().any { (left, right) -> left.id == t.leftClipId && right.id == t.rightClipId } }
             val layerArray = json.optJSONArray("overlayLayers") ?: org.json.JSONArray()
@@ -2243,9 +2273,16 @@ private object NexaCutExport {
             val presentation = Presentation.createForWidthAndHeight(
                 width, height, Presentation.LAYOUT_SCALE_TO_FIT
             )
+            val speed = clip.speed.coerceIn(0.25f, 3f)
+            val audioProcessors = if (speed != 1f) listOf(SonicAudioProcessor().apply { setSpeed(speed) }) else emptyList()
+            val videoEffects = buildList<GlEffect> {
+                addAll(colorEffects)
+                if (speed != 1f) add(SpeedChangeEffect(speed))
+                add(presentation)
+            }
             EditedMediaItem.Builder(mediaBuilder.build())
                 .setRemoveAudio(muteOriginalAudio)
-                .setEffects(Effects(emptyList(), colorEffects + presentation))
+                .setEffects(Effects(audioProcessors, videoEffects))
                 .build()
         }
         val tempFile = File(context.cacheDir, "nexacut_export_${System.currentTimeMillis()}.mp4")

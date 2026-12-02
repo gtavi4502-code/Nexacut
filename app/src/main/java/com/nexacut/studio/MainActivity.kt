@@ -1361,7 +1361,7 @@ fun NexaCutApp() {
             }
             Spacer(Modifier.height(7.dp))
             Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
-                Text("PISTA DE VIDEO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("CLIPS DE VÍDEO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(7.dp))
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val density = LocalDensity.current
@@ -1530,6 +1530,9 @@ fun NexaCutApp() {
                         }
                     }
                 }
+                if (selectedTool == "Cortar") {
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF121214), RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("HERRAMIENTAS DE CORTE", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Text("RECORTE DEL CLIP SELECCIONADO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 RangeSlider(
                     value = trimRange,
@@ -1652,6 +1655,8 @@ fun NexaCutApp() {
                         Icon(Icons.Default.Undo, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Deshacer", fontSize = 11.sp)
+                    }
+                }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {

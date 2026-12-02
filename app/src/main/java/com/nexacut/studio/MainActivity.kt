@@ -64,6 +64,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -401,6 +402,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun NexaCutApp() {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var selectedVideo by remember { mutableStateOf<Uri?>(null) }
     var selectedTool by remember { mutableStateOf("Medios") }
     var currentPosition by remember { mutableLongStateOf(0L) }
@@ -565,7 +567,14 @@ fun NexaCutApp() {
             val track = AudioTrackClip(nextAudioTrackId, uri, name, timelinePosition, 0L, minOf(safeDuration, (timelineDuration - timelinePosition).coerceAtLeast(1000L)))
             extraAudioTracks = extraAudioTracks + track; selectedAudioTrackId = track.id; nextAudioTrackId++
             val player = ExoPlayer.Builder(context).build(); player.setMediaItem(MediaItem.fromUri(uri)); player.prepare(); player.pause(); extraAudioPlayers[track.id] = player
-            notice = "Pista adicional añadida en ${formatTime(track.timelineStartMs)}."
+            notice = "Analizando forma de onda de ${track.name}…"
+            coroutineScope.launch(Dispatchers.IO) {
+                val waveform = decodeAudioWaveform(context, uri)
+                withContext(Dispatchers.Main) {
+                    extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(waveform = waveform) else it }
+                    notice = if (waveform.isNotEmpty()) "Forma de onda lista." else "Pista añadida; no se pudo generar su forma de onda."
+                }
+            }
         }
     }
 
@@ -1620,8 +1629,21 @@ fun NexaCutApp() {
                     Text("La velocidad y el tono se aplican a la previsualización y al MP4 exportado.", color = MutedColor, fontSize = 9.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = { extraAudioPicker.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Add, null); Text("Otra pista", fontSize = 10.sp) }
-                        Text("${extraAudioTracks.size} pistas extra", color = MutedColor, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                        OutlinedButton(onClick = {
+                            val videoUri = selectedVideo
+                            if (videoUri != null && videoDuration > 0L && extraAudioTracks.none { it.name == "Audio separado del video" }) {
+                                val track = AudioTrackClip(nextAudioTrackId, videoUri, "Audio separado del video", 0L, 0L, videoDuration)
+                                extraAudioTracks = extraAudioTracks + track; selectedAudioTrackId = track.id; nextAudioTrackId++
+                                val player = ExoPlayer.Builder(context).build(); player.setMediaItem(MediaItem.fromUri(videoUri)); player.prepare(); player.pause(); extraAudioPlayers[track.id] = player
+                                originalAudioMuted = true; exoPlayer.volume = 0f
+                                coroutineScope.launch(Dispatchers.IO) {
+                                    val waveform = decodeAudioWaveform(context, videoUri)
+                                    withContext(Dispatchers.Main) { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(waveform = waveform) else it }; notice = "Audio del video separado en una pista independiente." }
+                                }
+                            } else notice = "Importa un video primero o ya separaste su audio."
+                        }, modifier = Modifier.weight(1f), enabled = selectedVideo != null) { Icon(Icons.Default.ContentCut, null); Text("Separar audio", fontSize = 10.sp) }
                     }
+                    Text("${extraAudioTracks.size} pistas extra", color = MutedColor, fontSize = 10.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = originalAudioMuted, onCheckedChange = {
                             originalAudioMuted = it
@@ -1647,9 +1669,25 @@ fun NexaCutApp() {
                                 Text("${formatTime(track.timelineStartMs)} · ${formatTime(track.durationMs)}", color = MutedColor, fontSize = 9.sp)
                                 IconButton(onClick = { extraAudioPlayers.remove(track.id)?.release(); extraAudioTracks = extraAudioTracks.filterNot { it.id == track.id }; if (selectedAudioTrackId == track.id) selectedAudioTrackId = -1 }) { Icon(Icons.Default.DeleteOutline, "Eliminar pista", tint = MutedColor) }
                             }
+                            Canvas(Modifier.fillMaxWidth().height(42.dp).background(Color(0xFF111925), RoundedCornerShape(6.dp)).clickable { selectedAudioTrackId = track.id }) {
+                                val values = track.waveform
+                                if (values.isNotEmpty()) {
+                                    val step = size.width / values.size
+                                    values.forEachIndexed { index, value ->
+                                        val barHeight = value.coerceIn(0.04f, 1f) * size.height * 0.88f
+                                        drawLine(Color(0xFF35C7A0), Offset(index * step + step / 2f, (size.height - barHeight) / 2f), Offset(index * step + step / 2f, (size.height + barHeight) / 2f), strokeWidth = maxOf(1.5f, step * 0.55f))
+                                    }
+                                } else {
+                                    repeat(48) { index ->
+                                        val barHeight = (0.15f + ((index * 37 % 23) / 30f)) * size.height
+                                        drawLine(Color(0xFF365D68), Offset(index * size.width / 48f, (size.height - barHeight) / 2f), Offset(index * size.width / 48f, (size.height + barHeight) / 2f), strokeWidth = 2f)
+                                    }
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs - 500L).coerceAtLeast(0L)) else it } }) { Text("−0.5s", fontSize = 9.sp) }
                                 TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs + 500L).coerceAtMost(timelineDuration)) else it } }) { Text("+0.5s", fontSize = 9.sp) }
+                                TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = currentPosition.coerceAtMost(timelineDuration)) else it } }) { Text("Al cabezal", fontSize = 9.sp) }
                                 TextButton(onClick = {
                                     if (timelinePosition > track.timelineStartMs && timelinePosition < track.timelineStartMs + track.durationMs) {
                                         val left = timelinePosition - track.timelineStartMs; val right = track.durationMs - left

@@ -1238,18 +1238,24 @@ fun NexaCutApp() {
                             }
                         },
                         factory = { viewContext ->
-                            AspectRatioFrameLayout(viewContext).apply {
-                                setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                            android.widget.FrameLayout(viewContext).apply {
+                                clipChildren = true
+                                clipToPadding = true
+                                setBackgroundColor(android.graphics.Color.BLACK)
                                 val texture = android.view.TextureView(viewContext)
                                 addView(texture, android.widget.FrameLayout.LayoutParams(
                                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT
                                 ))
+                                // Attach once. Reattaching on every Compose update can recreate
+                                // the output surface while the editor is being recomposed.
                                 exoPlayer.setVideoTextureView(texture)
                             }
                         },
-                        update = { frame ->
-                            (frame.getChildAt(0) as? android.view.TextureView)?.let { exoPlayer.setVideoTextureView(it) }
+                        onRelease = { frame ->
+                            (frame.getChildAt(0) as? android.view.TextureView)?.let {
+                                exoPlayer.clearVideoTextureView(it)
+                            }
                         }
                     )
                     if (transitionWindow != null && transitionWindow.second > transitionWindow.first) {
@@ -2459,8 +2465,9 @@ private fun OverlayVideoPreview(
     AndroidView(
         modifier = modifier,
         factory = { viewContext ->
-            AspectRatioFrameLayout(viewContext).apply {
-                setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+            android.widget.FrameLayout(viewContext).apply {
+                clipChildren = true
+                clipToPadding = true
                 val texture = android.view.TextureView(viewContext)
                 addView(texture, android.widget.FrameLayout.LayoutParams(
                     android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2469,8 +2476,10 @@ private fun OverlayVideoPreview(
                 player.setVideoTextureView(texture)
             }
         },
-        update = { frame ->
-            (frame.getChildAt(0) as? android.view.TextureView)?.let { player.setVideoTextureView(it) }
+        onRelease = { frame ->
+            (frame.getChildAt(0) as? android.view.TextureView)?.let {
+                player.clearVideoTextureView(it)
+            }
         }
     )
 }

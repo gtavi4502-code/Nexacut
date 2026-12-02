@@ -429,6 +429,7 @@ fun NexaCutApp() {
     var midLevel by remember { mutableFloatStateOf(0f) }
     var trebleLevel by remember { mutableFloatStateOf(0f) }
     var noiseSuppressionEnabled by remember { mutableStateOf(false) }
+    var audioBeatMarkers by remember { mutableStateOf<List<Long>>(emptyList()) }
     var audioEqualizer by remember { mutableStateOf<android.media.audiofx.Equalizer?>(null) }
     var audioNoiseSuppressor by remember { mutableStateOf<android.media.audiofx.NoiseSuppressor?>(null) }
     var extraAudioTracks by remember { mutableStateOf<List<AudioTrackClip>>(emptyList()) }
@@ -1734,8 +1735,26 @@ fun NexaCutApp() {
                                         drawLine(Color(0xFF365D68), Offset(index * size.width / 48f, (size.height - barHeight) / 2f), Offset(index * size.width / 48f, (size.height + barHeight) / 2f), strokeWidth = 2f)
                                     }
                                 }
+                                audioBeatMarkers.filter { it >= track.timelineStartMs && it <= track.timelineStartMs + track.durationMs }.forEach { marker ->
+                                    val x = ((marker - track.timelineStartMs).toFloat() / track.durationMs.coerceAtLeast(1L)) * size.width
+                                    drawLine(Color(0xFFFFC857), Offset(x, 0f), Offset(x, size.height), strokeWidth = 2f)
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                TextButton(onClick = {
+                                    selectedAudioTrackId = track.id
+                                    val wave = track.waveform
+                                    val avg = wave.average().toFloat()
+                                    val threshold = maxOf(0.16f, avg * 1.65f)
+                                    val peaks = wave.indices.filter { i ->
+                                        wave[i] >= threshold && wave[i] >= (wave.getOrNull(i - 1) ?: 0f) && wave[i] >= (wave.getOrNull(i + 1) ?: 0f)
+                                    }.fold(mutableListOf<Int>()) { acc, i ->
+                                        if (acc.isEmpty() || (i - acc.last()) * track.durationMs / wave.size >= 250L) acc.add(i)
+                                        acc
+                                    }
+                                    audioBeatMarkers = peaks.map { track.timelineStartMs + it * track.durationMs / wave.size }
+                                    notice = "Detectados ${peaks.size} picos rítmicos aproximados. Úsalos como guía de corte."
+                                }) { Text("Detectar ritmo", fontSize = 9.sp) }
                                 TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs - 500L).coerceAtLeast(0L)) else it } }) { Text("−0.5s", fontSize = 9.sp) }
                                 TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = (it.timelineStartMs + 500L).coerceAtMost(timelineDuration)) else it } }) { Text("+0.5s", fontSize = 9.sp) }
                                 TextButton(onClick = { extraAudioTracks = extraAudioTracks.map { if (it.id == track.id) it.copy(timelineStartMs = currentPosition.coerceAtMost(timelineDuration)) else it } }) { Text("Al cabezal", fontSize = 9.sp) }

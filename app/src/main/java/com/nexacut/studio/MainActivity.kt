@@ -466,7 +466,7 @@ fun NexaCutApp() {
         if (uri != null) {
             try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
             val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor -> val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else "Audio ${nextAudioTrackId}" } ?: "Audio ${nextAudioTrackId}"
-            val duration = try { MediaMetadataRetriever().use { retriever -> retriever.setDataSource(context, uri); retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } } catch (_: Exception) { 0L }
+            val duration = try { val retriever = MediaMetadataRetriever(); try { retriever.setDataSource(context, uri); retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { retriever.release() } } catch (_: Exception) { 0L }
             val safeDuration = duration.coerceAtLeast(1000L)
             val track = AudioTrackClip(nextAudioTrackId, uri, name, timelinePosition, 0L, minOf(safeDuration, (timelineDuration - timelinePosition).coerceAtLeast(1000L)))
             extraAudioTracks = extraAudioTracks + track; selectedAudioTrackId = track.id; nextAudioTrackId++
@@ -750,6 +750,8 @@ fun NexaCutApp() {
             nextAudioTrackId = json.optInt("nextAudioTrackId", 1); selectedAudioTrackId = json.optInt("selectedAudioTrackId", -1)
             val savedTracks = json.optJSONArray("extraAudioTracks") ?: org.json.JSONArray()
             extraAudioTracks = (0 until savedTracks.length()).mapNotNull { i -> savedTracks.optJSONObject(i)?.let { item -> val uriText = item.optString("uri", ""); if (uriText.isBlank()) null else AudioTrackClip(item.optInt("id"), Uri.parse(uriText), item.optString("name", "Audio"), item.optLong("timelineStartMs"), item.optLong("sourceStartMs"), item.optLong("durationMs").coerceAtLeast(1L), item.optDouble("volume", 0.8).toFloat().coerceIn(0f, 1f), item.optLong("fadeInMs"), item.optLong("fadeOutMs")) } }
+            extraAudioPlayers.values.forEach { it.release() }; extraAudioPlayers.clear()
+            extraAudioTracks.forEach { track -> val player = ExoPlayer.Builder(context).build(); player.setMediaItem(MediaItem.fromUri(track.uri)); player.prepare(); player.pause(); extraAudioPlayers[track.id] = player }
             originalAudioMuted = json.optBoolean("originalAudioMuted", false); overlayText = json.optString("overlayText", "")
             textSize = json.optDouble("textSize", 30.0).toFloat(); textColor = Color(json.optLong("textColor", Color.White.value.toLong()).toULong())
             textShadow = json.optBoolean("textShadow", true); textStartMs = json.optLong("textStartMs", 0L); textEndMs = json.optLong("textEndMs", 5000L)

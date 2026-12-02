@@ -716,7 +716,8 @@ fun NexaCutApp() {
         }
     }
 
-    LaunchedEffect(exoPlayer, selectedVideo) {
+    LaunchedEffect(exoPlayer, selectedVideo, colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows, highlights, sharpness, fade, vignette, hue, monochromeEnabled) {
+        exoPlayer.setVideoEffects(makeColorAdjustEffect(colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows, highlights, sharpness, fade, vignette, hue, monochromeEnabled))
         if (selectedVideo != null) {
             exoPlayer.setMediaItem(MediaItem.fromUri(selectedVideo!!))
             exoPlayer.prepare()
@@ -1119,6 +1120,16 @@ fun NexaCutApp() {
                                     bitrateMbps = exportBitrateMbps,
                                     brightness = colorBrightness,
                                     contrast = colorContrast,
+                                    saturation = saturation,
+                                    temperature = temperature,
+                                    tint = tint,
+                                    exposure = exposure,
+                                    shadows = shadows,
+                                    highlights = highlights,
+                                    sharpness = sharpness,
+                                    fade = fade,
+                                    vignette = vignette,
+                                    hue = hue,
                                     monochrome = monochromeEnabled,
                                     transitions = clipTransitions,
                                     onProgress = { exportProgress = it },
@@ -1997,7 +2008,7 @@ fun NexaCutApp() {
                             saturation = 0f; temperature = 0f; tint = 0f; exposure = 0f; shadows = 0f; highlights = 0f; sharpness = 0f; fade = 0f; vignette = 0f; hue = 0f
                         }) { Text("Restablecer") }
                     }
-                    Text("Los nuevos controles ya permiten modificar sus valores. Su procesamiento visual en la vista previa y exportación se integrará en la siguiente fase.", color = MutedColor, fontSize = 10.sp)
+                    Text("Los ajustes se aplican en tiempo real a la vista previa y se conservan al exportar el MP4.", color = MutedColor, fontSize = 10.sp)
                 }
             }
 
@@ -2397,6 +2408,118 @@ private fun OverlayVideoPreview(
 
 
 @OptIn(UnstableApi::class)
+private class ColorAdjustEffect(
+    private val brightness: Float, private val contrast: Float, private val saturation: Float,
+    private val temperature: Float, private val tint: Float, private val exposure: Float,
+    private val shadows: Float, private val highlights: Float, private val sharpness: Float,
+    private val fade: Float, private val vignette: Float, private val hue: Float,
+    private val monochrome: Boolean
+) : GlEffect {
+    override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
+        ColorAdjustShaderProgram(useHdr, brightness, contrast, saturation, temperature, tint, exposure,
+            shadows, highlights, sharpness, fade, vignette, hue, monochrome)
+}
+
+@OptIn(UnstableApi::class)
+private class ColorAdjustShaderProgram(
+    useHdr: Boolean, brightness: Float, contrast: Float, saturation: Float,
+    temperature: Float, tint: Float, exposure: Float, shadows: Float, highlights: Float,
+    sharpness: Float, fade: Float, vignette: Float, hue: Float, monochrome: Boolean
+) : BaseGlShaderProgram(useHdr, 1) {
+    private val program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+    init {
+        program.setBufferAttribute("aFramePosition", GlUtil.getNormalizedCoordinateBounds(), GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE)
+        val identity = GlUtil.create4x4IdentityMatrix()
+        program.setFloatsUniform("uTransformationMatrix", identity)
+        program.setFloatsUniform("uTexTransformationMatrix", identity)
+        program.setFloatUniform("uBrightness", brightness.coerceIn(-0.5f, 0.5f))
+        program.setFloatUniform("uContrast", contrast.coerceIn(-0.5f, 0.5f))
+        program.setFloatUniform("uSaturation", saturation.coerceIn(-1f, 1f))
+        program.setFloatUniform("uTemperature", temperature.coerceIn(-1f, 1f))
+        program.setFloatUniform("uTint", tint.coerceIn(-1f, 1f))
+        program.setFloatUniform("uExposure", exposure.coerceIn(-1f, 1f))
+        program.setFloatUniform("uShadows", shadows.coerceIn(-1f, 1f))
+        program.setFloatUniform("uHighlights", highlights.coerceIn(-1f, 1f))
+        program.setFloatUniform("uSharpness", sharpness.coerceIn(-1f, 1f))
+        program.setFloatUniform("uFade", fade.coerceIn(-1f, 1f))
+        program.setFloatUniform("uVignette", vignette.coerceIn(-1f, 1f))
+        program.setFloatUniform("uHue", hue.coerceIn(-1f, 1f))
+        program.setFloatUniform("uMonochrome", if (monochrome) 1f else 0f)
+    }
+    override fun configure(inputWidth: Int, inputHeight: Int) = androidx.media3.common.util.Size(inputWidth, inputHeight)
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            program.use()
+            program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (error: GlUtil.GlException) {
+            throw androidx.media3.common.VideoFrameProcessingException(error, presentationTimeUs)
+        }
+    }
+    override fun release() { super.release(); program.delete() }
+    companion object {
+        private const val VERTEX_SHADER = """
+            attribute vec4 aFramePosition;
+            uniform mat4 uTransformationMatrix;
+            uniform mat4 uTexTransformationMatrix;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                gl_Position = uTransformationMatrix * aFramePosition;
+                vTexSamplingCoord = (uTexTransformationMatrix * aFramePosition).xy;
+            }
+        """
+        private const val FRAGMENT_SHADER = """
+            precision highp float;
+            uniform sampler2D uTexSampler;
+            uniform float uBrightness, uContrast, uSaturation, uTemperature, uTint;
+            uniform float uExposure, uShadows, uHighlights, uSharpness, uFade, uVignette, uHue, uMonochrome;
+            varying vec2 vTexSamplingCoord;
+            void main() {
+                vec2 uv = vTexSamplingCoord;
+                vec3 c = texture2D(uTexSampler, uv).rgb;
+                vec2 px = vec2(1.0/720.0, 1.0/720.0);
+                vec3 blur = (texture2D(uTexSampler, uv+vec2(px.x,0.0)).rgb +
+                             texture2D(uTexSampler, uv-vec2(px.x,0.0)).rgb +
+                             texture2D(uTexSampler, uv+vec2(0.0,px.y)).rgb +
+                             texture2D(uTexSampler, uv-vec2(0.0,px.y)).rgb) * 0.25;
+                c += (c-blur) * uSharpness * 1.8;
+                c *= pow(2.0, uExposure * 1.5);
+                c += uBrightness;
+                c = (c-0.5) * (1.0 + uContrast) + 0.5;
+                c += vec3(uTemperature*0.12 + uTint*0.025, -uTint*0.09, -uTemperature*0.12 + uTint*0.025);
+                float lum = dot(c, vec3(0.2126,0.7152,0.0722));
+                c += vec3(uShadows * (1.0-lum) * 0.28);
+                c += vec3(uHighlights * lum * 0.22);
+                float gray = dot(c, vec3(0.2126,0.7152,0.0722));
+                c = mix(vec3(gray), c, 1.0+uSaturation);
+                float angle = uHue * 3.14159265;
+                float co = cos(angle), si = sin(angle);
+                vec3 axis = vec3(0.57735);
+                c = c*co + cross(axis,c)*si + axis*dot(axis,c)*(1.0-co);
+                c = mix(c, vec3(gray), uMonochrome);
+                c = mix(c, c*0.78 + vec3(0.11), uFade);
+                float edge = smoothstep(0.95,0.25,distance(uv,vec2(0.5)));
+                c *= 1.0 - uVignette * (1.0-edge) * 0.75;
+                gl_FragColor = vec4(clamp(c,0.0,1.0),1.0);
+            }
+        """
+    }
+}
+
+private fun makeColorAdjustEffect(
+    brightness: Float, contrast: Float, saturation: Float, temperature: Float, tint: Float,
+    exposure: Float, shadows: Float, highlights: Float, sharpness: Float, fade: Float,
+    vignette: Float, hue: Float, monochrome: Boolean
+): List<androidx.media3.common.Effect> {
+    val changed = brightness != 0f || contrast != 0f || saturation != 0f || temperature != 0f ||
+        tint != 0f || exposure != 0f || shadows != 0f || highlights != 0f || sharpness != 0f ||
+        fade != 0f || vignette != 0f || hue != 0f || monochrome
+    return if (changed) listOf(ColorAdjustEffect(brightness, contrast, saturation, temperature, tint,
+        exposure, shadows, highlights, sharpness, fade, vignette, hue, monochrome)) else emptyList()
+}
+
+@OptIn(UnstableApi::class)
 private class ChromaKeyEffect(private val keyColor: Int, private val tolerance: Float, private val softness: Float) : GlEffect {
     override fun toGlShaderProgram(context: android.content.Context, useHdr: Boolean): androidx.media3.effect.GlShaderProgram =
         ChromaKeyShaderProgram(useHdr, keyColor, tolerance, softness)
@@ -2495,6 +2618,16 @@ private object NexaCutExport {
         bitrateMbps: Int,
         brightness: Float,
         contrast: Float,
+        saturation: Float,
+        temperature: Float,
+        tint: Float,
+        exposure: Float,
+        shadows: Float,
+        highlights: Float,
+        sharpness: Float,
+        fade: Float,
+        vignette: Float,
+        hue: Float,
         monochrome: Boolean,
         transitions: List<ClipTransition>,
         onProgress: (Int) -> Unit,
@@ -2508,11 +2641,8 @@ private object NexaCutExport {
         val sourceClips = if (validClips.isEmpty()) listOf(VideoClip(0, 0L, 0L)) else validClips
         val width = if (quality >= 1080) 1920 else 1280
         val height = if (quality >= 1080) 1080 else 720
-        val colorEffects = buildList<GlEffect> {
-            if (brightness != 0f) add(Brightness(brightness.coerceIn(-1f, 1f)))
-            if (contrast != 0f) add(Contrast(contrast.coerceIn(-1f, 1f)))
-            if (monochrome) add(RgbFilter.createGrayscaleFilter())
-        }
+        val colorEffects = makeColorAdjustEffect(brightness, contrast, saturation, temperature, tint,
+            exposure, shadows, highlights, sharpness, fade, vignette, hue, monochrome)
         val videoItems = sourceClips.map { clip ->
             val mediaBuilder = MediaItem.Builder().setUri(videoUri)
             if (clip.endMs > clip.startMs) {

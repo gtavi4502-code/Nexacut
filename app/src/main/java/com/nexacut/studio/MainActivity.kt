@@ -334,7 +334,7 @@ fun NexaCutApp() {
     var clips by remember { mutableStateOf<List<VideoClip>>(emptyList()) }
     var clipTransitions by remember { mutableStateOf<List<ClipTransition>>(emptyList()) }
     var selectedTransitionIndex by remember { mutableIntStateOf(0) }
-    var transitionType by remember { mutableStateOf("Fundido a negro") }
+    var transitionType by remember { mutableStateOf("Fundido cruzado") }
     var transitionDurationMs by remember { mutableFloatStateOf(600f) }
     var selectedClipIndex by remember { mutableIntStateOf(0) }
     var undoClips by remember { mutableStateOf<List<VideoClip>?>(null) }
@@ -1001,8 +1001,29 @@ fun NexaCutApp() {
                         }
                     }
                 } else {
+                    val transitionWindow = clipTransitions.mapNotNull { transition ->
+                        val boundaryIndex = clips.indexOfFirst { it.id == transition.leftClipId }
+                        if (boundaryIndex < 0 || clips.getOrNull(boundaryIndex + 1)?.id != transition.rightClipId) null else {
+                            val boundary = clips.take(boundaryIndex + 1).sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+                            val half = (transition.durationMs / 2L).coerceAtMost(minOf((clips[boundaryIndex].endMs - clips[boundaryIndex].startMs).coerceAtLeast(0L), (clips[boundaryIndex + 1].endMs - clips[boundaryIndex + 1].startMs).coerceAtLeast(0L)))
+                            Triple(boundary - half, boundary + half, transition.type)
+                        }
+                    }.firstOrNull { timelinePosition in it.first..it.second }
+                    val transitionProgress = transitionWindow?.let { window ->
+                        ((timelinePosition - window.first).toFloat() / (window.second - window.first).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                    } ?: 0f
                     AndroidView(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            when (transitionWindow?.third) {
+                                "Deslizar izquierda" -> translationX = size.width * (1f - transitionProgress) * 0.28f
+                                "Deslizar derecha" -> translationX = -size.width * (1f - transitionProgress) * 0.28f
+                                "Deslizar arriba" -> translationY = size.height * (1f - transitionProgress) * 0.28f
+                                "Deslizar abajo" -> translationY = -size.height * (1f - transitionProgress) * 0.28f
+                                "Zoom entrada" -> { scaleX = 0.82f + 0.18f * transitionProgress; scaleY = 0.82f + 0.18f * transitionProgress }
+                                "Zoom salida" -> { scaleX = 1.18f - 0.18f * transitionProgress; scaleY = 1.18f - 0.18f * transitionProgress }
+                                "Fundido cruzado" -> alpha = 0.45f + 0.55f * transitionProgress
+                            }
+                        },
                         factory = { viewContext ->
                             PlayerView(viewContext).apply {
                                 player = exoPlayer
@@ -1012,19 +1033,15 @@ fun NexaCutApp() {
                         },
                         update = { it.player = exoPlayer }
                     )
-                    val transitionWindow = clipTransitions.mapNotNull { transition ->
-                        val boundaryIndex = clips.indexOfFirst { it.id == transition.leftClipId }
-                        if (boundaryIndex < 0 || clips.getOrNull(boundaryIndex + 1)?.id != transition.rightClipId) null else {
-                            val boundary = clips.take(boundaryIndex + 1).sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
-                            val half = (transition.durationMs / 2L).coerceAtMost(minOf((clips[boundaryIndex].endMs - clips[boundaryIndex].startMs).coerceAtLeast(0L), (clips[boundaryIndex + 1].endMs - clips[boundaryIndex + 1].startMs).coerceAtLeast(0L)))
-                            Triple(boundary - half, boundary + half, transition.type)
-                        }
-                    }.firstOrNull { timelinePosition in it.first..it.second }
                     if (transitionWindow != null && transitionWindow.second > transitionWindow.first) {
                         val midpoint = (transitionWindow.first + transitionWindow.second) / 2f
                         val alpha = if (timelinePosition <= midpoint) ((timelinePosition - transitionWindow.first) / (midpoint - transitionWindow.first).coerceAtLeast(1f)).coerceIn(0f, 1f) else ((transitionWindow.second - timelinePosition) / (transitionWindow.second - midpoint).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        val overlayColor = if (transitionWindow.third == "Flash blanco") Color.White else Color.Black
-                        Box(Modifier.fillMaxSize().background(overlayColor.copy(alpha = alpha)))
+                        val overlayColor = when (transitionWindow.third) {
+                            "Flash blanco" -> Color.White
+                            "Fundido a negro" -> Color.Black
+                            else -> Color.Transparent
+                        }
+                        if (overlayColor != Color.Transparent) Box(Modifier.fillMaxSize().background(overlayColor.copy(alpha = alpha)))
                     }
                     overlayLayers.forEach { layer ->
                         val previewLayer = layer.atKeyframeTime(timelinePosition)
@@ -1221,6 +1238,22 @@ fun NexaCutApp() {
                             if (clips.isNotEmpty()) {
                                 Box(Modifier.offset(x = (playheadX - 1.dp).coerceAtLeast(0.dp)).width(2.dp).fillMaxHeight().background(Color(0xFFFF4055)))
                             }
+                        }
+                    }
+                }
+                if (clips.size > 1) {
+                    Spacer(Modifier.height(5.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        clips.zipWithNext().forEachIndexed { index, pair ->
+                            val active = clipTransitions.firstOrNull { it.leftClipId == pair.first.id && it.rightClipId == pair.second.id }
+                            AssistChip(
+                                onClick = { selectedTransitionIndex = index; selectedTool = "Efectos"; notice = "Unión ${index + 1} seleccionada para editar." },
+                                label = { Text(if (active == null) "＋ Unión ${index + 1}" else "✦ ${index + 1}: ${active.type}", fontSize = 9.sp) },
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = if (selectedTransitionIndex == index && selectedTool == "Efectos") Color(0xFF284C72) else Color(0xFF202A38),
+                                    labelColor = Color.White
+                                )
+                            )
                         }
                     }
                 }
@@ -1596,7 +1629,7 @@ fun NexaCutApp() {
                         }
                         Text("EFECTO", color = MutedColor, fontSize = 10.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Fundido a negro", "Flash blanco").forEach { type -> FilterChip(selected = transitionType == type, onClick = { transitionType = type }, label = { Text(type, fontSize = 10.sp) }) }
+                            listOf("Fundido cruzado", "Fundido a negro", "Flash blanco", "Deslizar izquierda", "Deslizar derecha", "Deslizar arriba", "Deslizar abajo", "Zoom entrada", "Zoom salida").forEach { type -> FilterChip(selected = transitionType == type, onClick = { transitionType = type }, label = { Text(type, fontSize = 10.sp) }) }
                         }
                         Text("DURACIÓN · ${(transitionDurationMs / 1000f).formatTransitionSeconds()} s", color = MutedColor, fontSize = 10.sp)
                         Slider(value = transitionDurationMs, onValueChange = { transitionDurationMs = it }, valueRange = 200f..2000f)
@@ -1619,7 +1652,7 @@ fun NexaCutApp() {
                         val activeTransition = clips.getOrNull(selectedTransitionIndex)?.let { left -> clips.getOrNull(selectedTransitionIndex + 1)?.let { right -> clipTransitions.firstOrNull { it.leftClipId == left.id && it.rightClipId == right.id } } }
                         Text(activeTransition?.let { "Activa: ${it.type} · ${it.durationMs} ms" } ?: "Sin transición en esta unión", color = MutedColor, fontSize = 10.sp)
                     }
-                    Text("La vista previa y exportación aplican fundidos de color en la unión. Las transiciones de movimiento y el fundido cruzado real se añadirán en una siguiente fase.", color = MutedColor, fontSize = 10.sp)
+                    Text("Selecciona una unión para editarla. Deslizamientos y zoom se animan en la vista previa; comprueba siempre el MP4 exportado antes de usarlo.", color = MutedColor, fontSize = 10.sp)
                 }
             }
 

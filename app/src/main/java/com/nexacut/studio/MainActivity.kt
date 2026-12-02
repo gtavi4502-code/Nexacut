@@ -261,6 +261,17 @@ fun NexaCutApp() {
     var isExporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableIntStateOf(0) }
 
+    // Duration and playhead shown to the editor must use the assembled timeline,
+    // not the original source video's timestamps (which remain on each clip).
+    val timelineDuration = if (clips.isNotEmpty()) {
+        clips.sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+    } else videoDuration
+    val timelinePosition = if (clips.isNotEmpty() && selectedClipIndex in clips.indices) {
+        val preceding = clips.take(selectedClipIndex).sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+        val active = clips[selectedClipIndex]
+        preceding + (currentPosition - active.startMs).coerceIn(0L, (active.endMs - active.startMs).coerceAtLeast(0L))
+    } else currentPosition.coerceIn(0L, timelineDuration)
+
     val timelineScrollState = rememberScrollState()
     val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
     val audioPlayer = remember(context) { ExoPlayer.Builder(context).build() }
@@ -670,28 +681,43 @@ fun NexaCutApp() {
                         tint = if (selectedVideo != null) AccentColor else MutedColor,
                         modifier = Modifier.size(30.dp))
                 }
-                Text(formatTime(currentPosition), color = Color.White, fontSize = 11.sp)
+                Text(formatTime(timelinePosition), color = Color.White, fontSize = 11.sp)
                 Slider(
-                    value = if (videoDuration > 0L) (currentPosition.toFloat() / videoDuration).coerceIn(0f, 1f) else 0f,
+                    value = if (timelineDuration > 0L) (timelinePosition.toFloat() / timelineDuration).coerceIn(0f, 1f) else 0f,
                     onValueChange = { fraction ->
-                        if (videoDuration > 0L) {
-                            val target = (fraction * videoDuration).toLong()
-                            val index = clips.indexOfFirst { target >= it.startMs && target < it.endMs }
-                            if (index >= 0) {
-                                exoPlayer.seekTo(index, target - clips[index].startMs)
-                                selectedClipIndex = index
-                            } else exoPlayer.seekTo(target)
-                            currentPosition = target
+                        if (timelineDuration > 0L) {
+                            val target = (fraction * timelineDuration).toLong().coerceIn(0L, timelineDuration)
+                            if (clips.isNotEmpty()) {
+                                var remaining = target
+                                var targetIndex = clips.lastIndex
+                                var localPosition = 0L
+                                for (i in clips.indices) {
+                                    val length = (clips[i].endMs - clips[i].startMs).coerceAtLeast(0L)
+                                    if (remaining < length || i == clips.lastIndex) {
+                                        targetIndex = i
+                                        localPosition = remaining.coerceIn(0L, length)
+                                        break
+                                    }
+                                    remaining -= length
+                                }
+                                selectedClipIndex = targetIndex
+                                currentPosition = clips[targetIndex].startMs + localPosition
+                                exoPlayer.seekTo(targetIndex, localPosition)
+                                exoPlayer.pause()
+                            } else {
+                                currentPosition = target
+                                exoPlayer.seekTo(target)
+                            }
                             if (selectedAudio != null) {
                                 val limit = audioPlayer.duration.takeIf { it > 0L } ?: target
                                 audioPlayer.seekTo(target.coerceAtMost(limit))
                             }
                         }
                     },
-                    enabled = selectedVideo != null && videoDuration > 0L,
+                    enabled = selectedVideo != null && timelineDuration > 0L,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                 )
-                Text(formatTime(videoDuration), color = MutedColor, fontSize = 11.sp)
+                Text(formatTime(timelineDuration), color = MutedColor, fontSize = 11.sp)
             }
 
             // El espacio de edición puede desplazarse sin mover ni tapar la vista previa.
@@ -762,7 +788,7 @@ fun NexaCutApp() {
                 Spacer(Modifier.height(5.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("00:00", color = MutedColor, fontSize = 9.sp)
-                    Text(formatTime(videoDuration), color = MutedColor, fontSize = 9.sp)
+                    Text(formatTime(timelineDuration), color = MutedColor, fontSize = 9.sp)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("RECORTE DEL CLIP SELECCIONADO", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)

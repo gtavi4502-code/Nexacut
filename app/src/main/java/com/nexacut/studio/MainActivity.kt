@@ -111,6 +111,7 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
+private data class ClipTransition(val leftClipId: Int, val rightClipId: Int, val type: String = "Fundido a negro", val durationMs: Long = 600L)
 private data class AudioTrackClip(val id: Int, val uri: Uri, val name: String, val timelineStartMs: Long, val sourceStartMs: Long, val durationMs: Long, val volume: Float = 0.8f, val fadeInMs: Long = 0L, val fadeOutMs: Long = 0L)
 
 private data class SavedProject(val id: String, val name: String, val updatedAt: Long)
@@ -331,6 +332,10 @@ fun NexaCutApp() {
     var videoDuration by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
     var clips by remember { mutableStateOf<List<VideoClip>>(emptyList()) }
+    var clipTransitions by remember { mutableStateOf<List<ClipTransition>>(emptyList()) }
+    var selectedTransitionIndex by remember { mutableIntStateOf(0) }
+    var transitionType by remember { mutableStateOf("Fundido a negro") }
+    var transitionDurationMs by remember { mutableFloatStateOf(600f) }
     var selectedClipIndex by remember { mutableIntStateOf(0) }
     var undoClips by remember { mutableStateOf<List<VideoClip>?>(null) }
     var undoSelectedClipIndex by remember { mutableIntStateOf(0) }
@@ -707,6 +712,9 @@ fun NexaCutApp() {
             clipArray.put(clipJson)
         }
         json.put("clips", clipArray)
+        val transitionArray = org.json.JSONArray()
+        clipTransitions.forEach { transitionArray.put(org.json.JSONObject().put("leftClipId", it.leftClipId).put("rightClipId", it.rightClipId).put("type", it.type).put("durationMs", it.durationMs)) }
+        json.put("clipTransitions", transitionArray)
         val audioTrackArray = org.json.JSONArray()
         extraAudioTracks.forEach { track -> audioTrackArray.put(org.json.JSONObject().put("id", track.id).put("uri", track.uri.toString()).put("name", track.name).put("timelineStartMs", track.timelineStartMs).put("sourceStartMs", track.sourceStartMs).put("durationMs", track.durationMs).put("volume", track.volume.toDouble()).put("fadeInMs", track.fadeInMs).put("fadeOutMs", track.fadeOutMs)) }
         json.put("extraAudioTracks", audioTrackArray)
@@ -773,6 +781,8 @@ fun NexaCutApp() {
             nextClipId = json.optInt("nextClipId", 2); nextLayerId = json.optInt("nextLayerId", 1); selectedLayerId = json.optInt("selectedLayerId", -1)
             val clipArray = json.optJSONArray("clips") ?: org.json.JSONArray()
             clips = (0 until clipArray.length()).mapNotNull { i -> clipArray.optJSONObject(i)?.let { VideoClip(it.optInt("id"), it.optLong("startMs"), it.optLong("endMs")) } }
+            val savedTransitions = json.optJSONArray("clipTransitions") ?: org.json.JSONArray()
+            clipTransitions = (0 until savedTransitions.length()).mapNotNull { i -> savedTransitions.optJSONObject(i)?.let { ClipTransition(it.optInt("leftClipId"), it.optInt("rightClipId"), it.optString("type", "Fundido a negro"), it.optLong("durationMs", 600L).coerceIn(200L, 2000L)) } }.filter { t -> clips.zipWithNext().any { (left, right) -> left.id == t.leftClipId && right.id == t.rightClipId } }
             val layerArray = json.optJSONArray("overlayLayers") ?: org.json.JSONArray()
             overlayLayers = (0 until layerArray.length()).mapNotNull { i ->
                 val item = layerArray.optJSONObject(i) ?: return@mapNotNull null
@@ -800,7 +810,7 @@ fun NexaCutApp() {
     }
 
     LaunchedEffect(selectedVideo, clips, overlayLayers, selectedAudio, audioName, audioVolume, audioDuration, videoDuration,
-        currentPosition, selectedClipIndex, originalAudioMuted, musicSpeed, musicPitch, extraAudioTracks, nextAudioTrackId, selectedAudioTrackId, overlayText, textSize, textColor, textShadow, textStartMs,
+        currentPosition, selectedClipIndex, clipTransitions, originalAudioMuted, musicSpeed, musicPitch, extraAudioTracks, nextAudioTrackId, selectedAudioTrackId, overlayText, textSize, textColor, textShadow, textStartMs,
         textEndMs, textOffsetX, textOffsetY, nextClipId, nextLayerId, selectedLayerId) {
         if (selectedVideo != null && projectId.isNotBlank() && !restoringProject) {
             autoSaveLabel = "Guardando…"; delay(850); saveCurrentProject()
@@ -938,6 +948,7 @@ fun NexaCutApp() {
                                     brightness = colorBrightness,
                                     contrast = colorContrast,
                                     monochrome = monochromeEnabled,
+                                    transitions = clipTransitions,
                                     onProgress = { exportProgress = it },
                                     onSuccess = { savedUri ->
                                         context.getSharedPreferences("nexacut_diagnostics", android.content.Context.MODE_PRIVATE)
@@ -1000,6 +1011,20 @@ fun NexaCutApp() {
                         },
                         update = { it.player = exoPlayer }
                     )
+                    val transitionWindow = clipTransitions.mapNotNull { transition ->
+                        val boundaryIndex = clips.indexOfFirst { it.id == transition.leftClipId }
+                        if (boundaryIndex < 0 || clips.getOrNull(boundaryIndex + 1)?.id != transition.rightClipId) null else {
+                            val boundary = clips.take(boundaryIndex + 1).sumOf { (it.endMs - it.startMs).coerceAtLeast(0L) }
+                            val half = (transition.durationMs / 2L).coerceAtMost(minOf((clips[boundaryIndex].endMs - clips[boundaryIndex].startMs).coerceAtLeast(0L), (clips[boundaryIndex + 1].endMs - clips[boundaryIndex + 1].startMs).coerceAtLeast(0L)))
+                            Triple(boundary - half, boundary + half, transition.type)
+                        }
+                    }.firstOrNull { timelinePosition in it.first..it.second }
+                    if (transitionWindow != null && transitionWindow.second > transitionWindow.first) {
+                        val midpoint = (transitionWindow.first + transitionWindow.second) / 2f
+                        val alpha = if (timelinePosition <= midpoint) ((timelinePosition - transitionWindow.first) / (midpoint - transitionWindow.first).coerceAtLeast(1f)).coerceIn(0f, 1f) else ((transitionWindow.second - timelinePosition) / (transitionWindow.second - midpoint).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val overlayColor = if (transitionWindow.third == "Flash blanco") Color.White else Color.Black
+                        Box(Modifier.fillMaxSize().background(overlayColor.copy(alpha = alpha)))
+                    }
                     overlayLayers.forEach { layer ->
                         val previewLayer = layer.atKeyframeTime(timelinePosition)
                         if (currentPosition in layer.startMs..layer.endMs) {
@@ -1557,6 +1582,46 @@ fun NexaCutApp() {
                 }
             }
 
+            if (selectedTool == "Efectos") {
+                Spacer(Modifier.height(9.dp))
+                Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("TRANSICIONES ENTRE CLIPS", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (clips.size < 2) Text("Divide el vídeo o añade segmentos para crear una unión entre clips.", color = MutedColor, fontSize = 11.sp)
+                    else {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            clips.zipWithNext().forEachIndexed { index, pair ->
+                                FilterChip(selected = selectedTransitionIndex == index, onClick = { selectedTransitionIndex = index }, label = { Text("${index + 1} → ${index + 2}") })
+                            }
+                        }
+                        Text("EFECTO", color = MutedColor, fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("Fundido a negro", "Flash blanco").forEach { type -> FilterChip(selected = transitionType == type, onClick = { transitionType = type }, label = { Text(type, fontSize = 10.sp) }) }
+                        }
+                        Text("DURACIÓN · ${(transitionDurationMs / 1000f).formatTransitionSeconds()} s", color = MutedColor, fontSize = 10.sp)
+                        Slider(value = transitionDurationMs, onValueChange = { transitionDurationMs = it }, valueRange = 200f..2000f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                val left = clips.getOrNull(selectedTransitionIndex); val right = clips.getOrNull(selectedTransitionIndex + 1)
+                                if (left != null && right != null) {
+                                    val maxDuration = (minOf(left.endMs - left.startMs, right.endMs - right.startMs).coerceAtLeast(100L) * 2L).coerceAtMost(2000L)
+                                    val item = ClipTransition(left.id, right.id, transitionType, transitionDurationMs.toLong().coerceAtMost(maxDuration).coerceAtLeast(200L))
+                                    clipTransitions = clipTransitions.filterNot { it.leftClipId == left.id && it.rightClipId == right.id } + item
+                                    notice = "Transición aplicada entre clips ${selectedTransitionIndex + 1} y ${selectedTransitionIndex + 2}."
+                                }
+                            }, enabled = clips.size >= 2, modifier = Modifier.weight(1f)) { Text("Aplicar transición", fontSize = 11.sp) }
+                            OutlinedButton(onClick = {
+                                val left = clips.getOrNull(selectedTransitionIndex); val right = clips.getOrNull(selectedTransitionIndex + 1)
+                                if (left != null && right != null) clipTransitions = clipTransitions.filterNot { it.leftClipId == left.id && it.rightClipId == right.id }
+                                notice = "Transición eliminada."
+                            }, enabled = clips.size >= 2 && clipTransitions.any { it.leftClipId == clips.getOrNull(selectedTransitionIndex)?.id && it.rightClipId == clips.getOrNull(selectedTransitionIndex + 1)?.id }) { Text("Quitar", fontSize = 11.sp) }
+                        }
+                        val activeTransition = clips.getOrNull(selectedTransitionIndex)?.let { left -> clips.getOrNull(selectedTransitionIndex + 1)?.let { right -> clipTransitions.firstOrNull { it.leftClipId == left.id && it.rightClipId == right.id } } }
+                        Text(activeTransition?.let { "Activa: ${it.type} · ${it.durationMs} ms" } ?: "Sin transición en esta unión", color = MutedColor, fontSize = 10.sp)
+                    }
+                    Text("La vista previa y exportación aplican fundidos de color en la unión. Las transiciones de movimiento y el fundido cruzado real se añadirán en una siguiente fase.", color = MutedColor, fontSize = 10.sp)
+                }
+            }
+
             if (selectedTool == "Capas") {
                 Spacer(Modifier.height(9.dp))
                 Column(Modifier.fillMaxWidth().background(PanelColor, RoundedCornerShape(14.dp)).padding(10.dp)) {
@@ -1712,7 +1777,7 @@ fun NexaCutApp() {
                             selectedTool = tool
                             if (tool == "Medios") picker.launch(arrayOf("video/*"))
                             else if (tool == "Audio") audioPicker.launch(arrayOf("audio/*"))
-                            else if (tool != "Texto" && tool != "Capas" && tool != "Ajustar") notice = "La herramienta $tool se incorporará en las próximas versiones."
+                            else if (tool != "Texto" && tool != "Capas" && tool != "Ajustar" && tool != "Efectos") notice = "La herramienta $tool se incorporará en las próximas versiones."
                         },
                         label = { Text(tool) }
                     )
@@ -1905,6 +1970,8 @@ private class TimedBitmapOverlay(
         if (presentationTimeUs in startUs..endUs) settingsAt(presentationTimeUs) else hiddenSettings
 }
 
+private fun Float.formatTransitionSeconds(): String = String.format(Locale.US, "%.1f", this)
+
 private fun formatTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
@@ -1928,6 +1995,7 @@ private object NexaCutExport {
         brightness: Float,
         contrast: Float,
         monochrome: Boolean,
+        transitions: List<ClipTransition>,
         onProgress: (Int) -> Unit,
         onSuccess: (Uri) -> Unit,
         onFailure: (String) -> Unit
@@ -2109,13 +2177,34 @@ private object NexaCutExport {
             sequences.add(sequenceBuilder.build())
         }
 
-        val hasVisualOverlays = stillOverlays.isNotEmpty()
+        val transitionOverlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
+        var transitionCursor = 0L
+        sourceClips.zipWithNext().forEach { pair ->
+            val transition = transitions.firstOrNull { it.leftClipId == pair.first.id && it.rightClipId == pair.second.id }
+            val leftDuration = (pair.first.endMs - pair.first.startMs).coerceAtLeast(0L)
+            val rightDuration = (pair.second.endMs - pair.second.startMs).coerceAtLeast(0L)
+            if (transition != null && leftDuration > 0L && rightDuration > 0L) {
+                val half = (transition.durationMs / 2L).coerceAtMost(minOf(leftDuration, rightDuration))
+                val centerUs = (transitionCursor + leftDuration) * 1000L
+                val startUs = centerUs - half * 1000L
+                val endUs = centerUs + half * 1000L
+                val bitmapColor = if (transition.type == "Flash blanco") android.graphics.Color.WHITE else android.graphics.Color.BLACK
+                val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).also { it.eraseColor(bitmapColor) }
+                transitionOverlays.add(TimedBitmapOverlay(bitmap, startUs, endUs) { timeUs ->
+                    val mid = (startUs + endUs) / 2L
+                    val alpha = if (timeUs <= mid) ((timeUs - startUs).toFloat() / (mid - startUs).coerceAtLeast(1L)).coerceIn(0f, 1f) else ((endUs - timeUs).toFloat() / (endUs - mid).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                    StaticOverlaySettings.Builder().setScale(1f, 1f).setOverlayFrameAnchor(0f, 0f).setBackgroundFrameAnchor(0f, 0f).setAlphaScale(alpha).build()
+                })
+            }
+            transitionCursor += leftDuration
+        }
+        val hasVisualOverlays = stillOverlays.isNotEmpty() || transitionOverlays.isNotEmpty()
         val hasVideoOverlays = videoLayers.isNotEmpty()
         val needsComposition = audioUri != null || extraAudioTracks.isNotEmpty() || videoItems.size > 1 || hasVisualOverlays || hasVideoOverlays
         val composition = if (needsComposition) {
             val builder = Composition.Builder(sequences)
             if (hasVisualOverlays) {
-                builder.setEffects(Effects(emptyList(), listOf(OverlayEffect(stillOverlays))))
+                builder.setEffects(Effects(emptyList(), listOf(OverlayEffect(stillOverlays + transitionOverlays))))
             }
             if (hasVideoOverlays) {
                 builder.setVideoCompositorSettings(object : VideoCompositorSettings {

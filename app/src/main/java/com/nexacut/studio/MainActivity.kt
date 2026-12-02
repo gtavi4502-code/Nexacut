@@ -441,6 +441,7 @@ fun NexaCutApp() {
         audioPlayer.pause()
         audioPlayer.stop()
         audioPlayer.clearMediaItems()
+        extraAudioPlayers.values.forEach { it.pause(); it.stop(); it.clearMediaItems() }
     }
 
     fun restorePreviewAfterExport(source: Uri) {
@@ -460,6 +461,7 @@ fun NexaCutApp() {
             audioPlayer.prepare()
             audioPlayer.pause()
         }
+        extraAudioTracks.forEach { track -> extraAudioPlayers[track.id]?.let { player -> player.setMediaItem(MediaItem.fromUri(track.uri)); player.prepare(); player.pause() } }
     }
 
     val extraAudioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

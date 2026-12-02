@@ -391,9 +391,37 @@ fun NexaCutApp() {
                 videoDuration = duration
             }
             val activeIndex = exoPlayer.currentMediaItemIndex
-            if (clips.isNotEmpty() && activeIndex in clips.indices) {
-                selectedClipIndex = activeIndex
-                currentPosition = clips[activeIndex].startMs + exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (clips.isNotEmpty()) {
+                if (activeIndex !in clips.indices) {
+                    // The player can briefly retain an old playlist index after a
+                    // clip is deleted/reordered. Snap it back to the current edit list.
+                    exoPlayer.seekTo(0, 0L)
+                    exoPlayer.pause()
+                    selectedClipIndex = 0
+                    currentPosition = clips.first().startMs
+                } else {
+                    val activeClip = clips[activeIndex]
+                    val clipLength = (activeClip.endMs - activeClip.startMs).coerceAtLeast(0L)
+                    val localPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    if (clipLength > 0L && localPosition >= clipLength) {
+                        if (activeIndex < clips.lastIndex) {
+                            // Advance only to a segment that still exists in the edit list.
+                            exoPlayer.seekTo(activeIndex + 1, 0L)
+                            exoPlayer.pause()
+                            selectedClipIndex = activeIndex + 1
+                            currentPosition = clips[activeIndex + 1].startMs
+                        } else {
+                            // Never let playback run beyond the final retained segment.
+                            exoPlayer.pause()
+                            exoPlayer.seekTo(activeIndex, clipLength)
+                            selectedClipIndex = activeIndex
+                            currentPosition = activeClip.endMs
+                        }
+                    } else {
+                        selectedClipIndex = activeIndex
+                        currentPosition = activeClip.startMs + localPosition
+                    }
+                }
             } else {
                 currentPosition = exoPlayer.currentPosition.coerceAtLeast(0L)
             }

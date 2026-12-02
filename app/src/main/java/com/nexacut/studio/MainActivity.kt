@@ -884,7 +884,7 @@ private object NexaCutExport {
                 .build()
             sequences.add(musicSequence)
         }
-        val composition = Composition.Builder(*sequences.toTypedArray()).build()
+        val composition = Composition.Builder(sequences.first(), *sequences.drop(1).toTypedArray()).build()
         val tempFile = File(context.cacheDir, "nexacut_export_${System.currentTimeMillis()}.mp4")
         val handler = Handler(Looper.getMainLooper())
         var finished = false

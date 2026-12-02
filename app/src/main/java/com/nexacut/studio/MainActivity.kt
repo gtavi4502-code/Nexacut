@@ -14,6 +14,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.C
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.VideoCompositorSettings
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -24,6 +28,9 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.StaticOverlaySettings
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -42,6 +49,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import android.graphics.BitmapFactory
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -85,7 +96,7 @@ private val AccentColor = Color(0xFF28A8FF)
 private val MutedColor = Color(0xFF8793A5)
 
 private data class VideoClip(val id: Int, val startMs: Long, val endMs: Long)
-private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L)
+private data class OverlayLayer(val id: Int, val label: String, val uri: Uri? = null, val emoji: String? = null, val x: Float = 90f, val y: Float = 70f, val size: Float = 64f, val rotation: Float = 0f, val startMs: Long = 0L, val endMs: Long = 5000L, val isVideo: Boolean = false)
 
 class MainActivity : ComponentActivity() {
     private var lastBackPressTime = 0L
@@ -364,6 +375,31 @@ fun NexaCutApp() {
         }
     }
 
+    val videoOverlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
+            val duration = try {
+                val retriever = MediaMetadataRetriever()
+                retriever.setDataSource(context, uri)
+                val value = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5000L
+                retriever.release()
+                value
+            } catch (_: Exception) { 5000L }
+            val layer = OverlayLayer(
+                id = nextLayerId,
+                label = "Video superpuesto",
+                uri = uri,
+                endMs = minOf(videoDuration.takeIf { it > 0L } ?: duration, duration),
+                isVideo = true
+            )
+            overlayLayers = overlayLayers + layer
+            selectedLayerId = layer.id
+            nextLayerId++
+            selectedTool = "Capas"
+            notice = "Video añadido como capa superpuesta. Ajusta su tamaño, posición y duración."
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
@@ -600,7 +636,28 @@ fun NexaCutApp() {
                     )
                     overlayLayers.forEach { layer ->
                         if (currentPosition in layer.startMs..layer.endMs) {
-                            if (layer.emoji != null) {
+                            if (layer.isVideo && layer.uri != null) {
+                                OverlayVideoPreview(
+                                    layer = layer,
+                                    currentPosition = currentPosition,
+                                    isPlaying = isPlaying,
+                                    modifier = Modifier.align(Alignment.TopStart)
+                                        .offset(x = layer.x.dp, y = layer.y.dp)
+                                        .size(layer.size.dp)
+                                        .graphicsLayer(rotationZ = layer.rotation)
+                                        .pointerInput(layer.id) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                overlayLayers = overlayLayers.map { item ->
+                                                    if (item.id == layer.id) item.copy(
+                                                        x = (item.x + dragAmount.x / density).coerceIn(0f, 320f),
+                                                        y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)
+                                                    ) else item
+                                                }
+                                            }
+                                        }
+                                )
+                            } else if (layer.emoji != null) {
                                 Text(layer.emoji, fontSize = layer.size.sp, modifier = Modifier.align(Alignment.TopStart).offset(x = layer.x.dp, y = layer.y.dp).graphicsLayer(rotationZ = layer.rotation).pointerInput(layer.id) {
                                     detectDragGestures { change, dragAmount ->
                                         change.consume()
@@ -977,6 +1034,7 @@ fun NexaCutApp() {
                     Text("CAPAS Y STICKERS", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(onClick = { imagePicker.launch(arrayOf("image/png", "image/jpeg", "image/webp")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.AddPhotoAlternate, null, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Imagen", fontSize = 11.sp) }
+                        OutlinedButton(onClick = { videoOverlayPicker.launch(arrayOf("video/*")) }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.VideoLibrary, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(3.dp)); Text("Video", fontSize = 11.sp) }
                         OutlinedButton(onClick = { val layer = OverlayLayer(nextLayerId, "Estrella", emoji = "⭐", endMs = videoDuration.takeIf { it > 0L } ?: 5000L); overlayLayers = overlayLayers + layer; selectedLayerId = layer.id; nextLayerId++ }, modifier = Modifier.weight(1f)) { Text("+ Sticker ⭐", fontSize = 11.sp) }
                     }
                     Text("STICKERS RÁPIDOS", color = MutedColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -990,8 +1048,8 @@ fun NexaCutApp() {
                     overlayLayers.forEach { layer ->
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             RadioButton(selected = selectedLayerId == layer.id, onClick = { selectedLayerId = layer.id })
-                            Text(layer.emoji ?: "▧", color = AccentColor, fontSize = 18.sp)
-                            Text(layer.label, color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            Text(if (layer.isVideo) "▶" else layer.emoji ?: "▧", color = AccentColor, fontSize = 18.sp)
+                            Text(layer.label + if (layer.isVideo) " · VIDEO" else if (layer.emoji != null) " · STICKER" else " · IMAGEN", color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
                             IconButton(onClick = { val list = overlayLayers.toMutableList(); val i = list.indexOfFirst { it.id == layer.id }; if (i > 0) { val item = list.removeAt(i); list.add(i - 1, item); overlayLayers = list } }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ArrowUpward, "Subir capa", tint = MutedColor) }
                             IconButton(onClick = { val list = overlayLayers.toMutableList(); val i = list.indexOfFirst { it.id == layer.id }; if (i >= 0 && i < list.lastIndex) { val item = list.removeAt(i); list.add(i + 1, item); overlayLayers = list } }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.ArrowDownward, "Bajar capa", tint = MutedColor) }
                             IconButton(onClick = { overlayLayers = overlayLayers.filterNot { it.id == layer.id }; if (selectedLayerId == layer.id) selectedLayerId = -1 }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.DeleteOutline, "Eliminar capa", tint = Color(0xFFFF6B6B)) }
@@ -1113,6 +1171,41 @@ private fun ClipThumbnail(uri: Uri, timeMs: Long, modifier: Modifier = Modifier)
             Icon(Icons.Default.Movie, contentDescription = null, tint = MutedColor, modifier = Modifier.size(24.dp))
         }
     }
+}
+
+@Composable
+private fun OverlayVideoPreview(
+    layer: OverlayLayer,
+    currentPosition: Long,
+    isPlaying: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val player = remember(layer.id, layer.uri) { ExoPlayer.Builder(context).build() }
+    DisposableEffect(player) { onDispose { player.release() } }
+    LaunchedEffect(player, layer.uri) {
+        player.setMediaItem(MediaItem.fromUri(layer.uri!!))
+        player.prepare()
+        player.pause()
+    }
+    LaunchedEffect(player, currentPosition, isPlaying, layer.startMs, layer.endMs) {
+        if (currentPosition in layer.startMs..layer.endMs) {
+            val target = (currentPosition - layer.startMs).coerceAtLeast(0L)
+            if (kotlin.math.abs(player.currentPosition - target) > 300L) player.seekTo(target)
+            if (isPlaying) player.play() else player.pause()
+        } else player.pause()
+    }
+    AndroidView(
+        modifier = modifier,
+        factory = { viewContext ->
+            PlayerView(viewContext).apply {
+                this.player = player
+                useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        },
+        update = { it.player = player }
+    )
 }
 
 private fun formatTime(milliseconds: Long): String {

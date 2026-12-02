@@ -718,14 +718,14 @@ fun NexaCutApp() {
                                 val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, previewLayer.uri) {
                                     value = withContext(Dispatchers.IO) {
                                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                        context.contentResolver.openInputStream(layer.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                                        context.contentResolver.openInputStream(previewLayer.uri!!)?.use { BitmapFactory.decodeStream(it, null, bounds) }
                                         var sample = 1
                                         while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
                                         val options = BitmapFactory.Options().apply {
                                             inSampleSize = sample
                                             inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
                                         }
-                                        context.contentResolver.openInputStream(layer.uri)?.use { BitmapFactory.decodeStream(it, null, options)?.asImageBitmap() }
+                                        context.contentResolver.openInputStream(previewLayer.uri!!)?.use { BitmapFactory.decodeStream(it, null, options)?.asImageBitmap() }
                                     }
                                 }
                                 bitmap?.let { image ->

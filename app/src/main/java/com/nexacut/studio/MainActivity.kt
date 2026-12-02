@@ -116,6 +116,13 @@ private fun OverlayLayer.atKeyframeTime(timeMs: Long): OverlayLayer {
     return copy(x = mix(before.x, after.x), y = mix(before.y, after.y), size = mix(before.size, after.size), rotation = mix(before.rotation, after.rotation), opacity = mix(before.opacity, after.opacity))
 }
 
+private fun OverlayLayer.editAtKeyframeTime(timeMs: Long, edit: (LayerKeyframe) -> LayerKeyframe, baseEdit: (OverlayLayer) -> OverlayLayer): OverlayLayer {
+    if (keyframes.isEmpty()) return baseEdit(this)
+    val current = atKeyframeTime(timeMs)
+    val updated = edit(LayerKeyframe(timeMs, current.x, current.y, current.size, current.rotation, current.opacity))
+    return copy(keyframes = (keyframes.filterNot { kotlin.math.abs(it.timeMs - timeMs) <= 80L } + updated).sortedBy { it.timeMs })
+}
+
 class MainActivity : ComponentActivity() {
     private var lastBackPressTime = 0L
 
@@ -695,10 +702,7 @@ fun NexaCutApp() {
                                             detectDragGestures { change, dragAmount ->
                                                 change.consume()
                                                 overlayLayers = overlayLayers.map { item ->
-                                                    if (item.id == layer.id) item.copy(
-                                                        x = (item.x + dragAmount.x / density).coerceIn(0f, 320f),
-                                                        y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)
-                                                    ) else item
+                                                    if (item.id == layer.id) item.editAtKeyframeTime(timelinePosition, { frame -> frame.copy(x = (frame.x + dragAmount.x / density).coerceIn(0f, 320f), y = (frame.y + dragAmount.y / density).coerceIn(0f, 190f)) }, { base -> base.copy(x = (base.x + dragAmount.x / density).coerceIn(0f, 320f), y = (base.y + dragAmount.y / density).coerceIn(0f, 190f)) }) else item
                                                 }
                                             }
                                         }
@@ -707,7 +711,7 @@ fun NexaCutApp() {
                                 Text(previewLayer.emoji, fontSize = previewLayer.size.sp, modifier = Modifier.align(Alignment.TopStart).offset(x = previewLayer.x.dp, y = previewLayer.y.dp).graphicsLayer(rotationZ = previewLayer.rotation, alpha = previewLayer.opacity).pointerInput(layer.id) {
                                     detectDragGestures { change, dragAmount ->
                                         change.consume()
-                                        overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.copy(x = (item.x + dragAmount.x / density).coerceIn(0f, 320f), y = (item.y + dragAmount.y / density).coerceIn(0f, 190f)) else item }
+                                        overlayLayers = overlayLayers.map { item -> if (item.id == layer.id) item.editAtKeyframeTime(timelinePosition, { frame -> frame.copy(x = (frame.x + dragAmount.x / density).coerceIn(0f, 320f), y = (frame.y + dragAmount.y / density).coerceIn(0f, 190f)) }, { base -> base.copy(x = (base.x + dragAmount.x / density).coerceIn(0f, 320f), y = (base.y + dragAmount.y / density).coerceIn(0f, 190f)) }) else item }
                                     }
                                 })
                             } else if (previewLayer.uri != null) {
@@ -1200,15 +1204,15 @@ fun NexaCutApp() {
                             IconButton(onClick = { overlayLayers = overlayLayers.filterNot { it.id == layer.id }; if (selectedLayerId == layer.id) selectedLayerId = -1 }, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.DeleteOutline, "Eliminar capa", tint = Color(0xFFFF6B6B)) }
                         }
                     }
-                    val activeLayer = overlayLayers.firstOrNull { it.id == selectedLayerId }
+                    val activeLayer = overlayLayers.firstOrNull { it.id == selectedLayerId }?.atKeyframeTime(timelinePosition)
                     if (activeLayer != null) {
                         Divider(color = Color(0xFF303949))
                         Text("TAMAÑO · " + activeLayer.size.toInt() + " dp", color = MutedColor, fontSize = 10.sp)
-                        Slider(value = activeLayer.size, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(size = v) else it } }, valueRange = 24f..180f)
+                        Slider(value = activeLayer.size, onValueChange = { v -> overlayLayers = overlayLayers.map { item -> if (item.id == activeLayer.id) item.editAtKeyframeTime(timelinePosition, { it.copy(size = v) }, { it.copy(size = v) }) else item } }, valueRange = 24f..180f)
                         Text("ROTACIÓN · " + activeLayer.rotation.toInt() + "°", color = MutedColor, fontSize = 10.sp)
-                        Slider(value = activeLayer.rotation, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(rotation = v) else it } }, valueRange = -180f..180f)
+                        Slider(value = activeLayer.rotation, onValueChange = { v -> overlayLayers = overlayLayers.map { item -> if (item.id == activeLayer.id) item.editAtKeyframeTime(timelinePosition, { it.copy(rotation = v) }, { it.copy(rotation = v) }) else item } }, valueRange = -180f..180f)
                         Text("OPACIDAD · ${(activeLayer.opacity * 100).toInt()}%", color = MutedColor, fontSize = 10.sp)
-                        Slider(value = activeLayer.opacity, onValueChange = { v -> overlayLayers = overlayLayers.map { if (it.id == activeLayer.id) it.copy(opacity = v) else it } }, valueRange = 0f..1f)
+                        Slider(value = activeLayer.opacity, onValueChange = { v -> overlayLayers = overlayLayers.map { item -> if (item.id == activeLayer.id) item.editAtKeyframeTime(timelinePosition, { it.copy(opacity = v) }, { it.copy(opacity = v) }) else item } }, valueRange = 0f..1f)
                         val hasKeyframeHere = activeLayer.keyframes.any { kotlin.math.abs(it.timeMs - timelinePosition) <= 80L }
                         Divider(color = Color(0xFF303949))
                         Text("ANIMACIÓN · ${activeLayer.keyframes.size} fotograma(s) clave", color = Color(0xFFB58BFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)

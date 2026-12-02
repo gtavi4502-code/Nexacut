@@ -722,8 +722,14 @@ fun NexaCutApp() {
 
     // Apply color effects independently. Changing a slider must never reload the
     // source media or clear the user's edit state.
+    // Rebuilding Media3's GL shader on every Slider drag event can stall the
+    // decoder (especially with high-resolution portrait footage). Wait until the
+    // user pauses interaction, then apply one preview update.
     LaunchedEffect(exoPlayer, selectedVideo, colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows, highlights, sharpness, fade, vignette, hue, monochromeEnabled) {
-        exoPlayer.setVideoEffects(makeColorAdjustEffect(colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows, highlights, sharpness, fade, vignette, hue, monochromeEnabled))
+        if (selectedVideo != null && exoPlayer.currentMediaItem != null) {
+            delay(500L)
+            exoPlayer.setVideoEffects(makeColorAdjustEffect(colorBrightness, colorContrast, saturation, temperature, tint, exposure, shadows, highlights, sharpness, fade, vignette, hue, monochromeEnabled))
+        }
     }
 
     // Load/reset the project only when the selected source video actually changes.

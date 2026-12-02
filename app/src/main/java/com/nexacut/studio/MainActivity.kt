@@ -859,7 +859,7 @@ fun NexaCutApp() {
                         }
                     },
                     confirmButton = { TextButton(onClick = { showProjectsDialog = false }) { Text("Cerrar") } },
-                    dismissButton = { TextButton(onClick = { showProjectsDialog = false; selectedVideo = null; projectId = ""; projectName = "Mi proyecto"; overlayLayers = emptyList(); clips = emptyList(); selectedAudio = null }) { Text("Nuevo proyecto") } })
+                    dismissButton = { TextButton(onClick = { showProjectsDialog = false; selectedVideo = null; projectId = ""; projectName = "Mi proyecto"; overlayLayers = emptyList(); clips = emptyList(); selectedAudio = null; extraAudioPlayers.values.forEach { it.release() }; extraAudioPlayers.clear(); extraAudioTracks = emptyList(); selectedAudioTrackId = -1; nextAudioTrackId = 1 }) { Text("Nuevo proyecto") } })
             }
 
             if (showExportDialog) {

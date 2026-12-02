@@ -429,6 +429,8 @@ fun NexaCutApp() {
     var transitionType by remember { mutableStateOf("Fundido cruzado") }
     var transitionDurationMs by remember { mutableFloatStateOf(600f) }
     var selectedClipIndex by remember { mutableIntStateOf(0) }
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedClipIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var undoClips by remember { mutableStateOf<List<VideoClip>?>(null) }
     var undoSelectedClipIndex by remember { mutableIntStateOf(0) }
     var nextClipId by remember { mutableIntStateOf(2) }
@@ -1393,13 +1395,24 @@ fun NexaCutApp() {
                                                 Text("SELECCIONADO", color = Color(0xFF171512), fontSize = 7.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
-                                        Box(Modifier.matchParentSize().pointerInput(index, clips) {
-                                            detectTapGestures {
-                                                selectedClipIndex = index
-                                                exoPlayer.seekTo(index, 0L)
-                                                exoPlayer.pause()
-                                                currentPosition = clip.startMs
-                                            }
+                                        Box(Modifier.matchParentSize().pointerInput(index, clips, multiSelectMode, selectedClipIndices) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    if (multiSelectMode) {
+                                                        selectedClipIndices = if (index in selectedClipIndices) selectedClipIndices - index else selectedClipIndices + index
+                                                    } else {
+                                                        selectedClipIndex = index
+                                                        exoPlayer.seekTo(index, 0L)
+                                                        exoPlayer.pause()
+                                                        currentPosition = clip.startMs
+                                                    }
+                                                },
+                                                onLongPress = {
+                                                    multiSelectMode = true
+                                                    selectedClipIndices = selectedClipIndices + index
+                                                    selectedClipIndex = index
+                                                }
+                                            )
                                         })
                                     }
                                 }
@@ -1534,6 +1547,122 @@ fun NexaCutApp() {
                 if (selectedTool == "Cortar") {
                     Column(Modifier.fillMaxWidth().background(Color(0xFF121214), RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text("HERRAMIENTAS DE CORTE", color = AccentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = {
+                                multiSelectMode = !multiSelectMode
+                                if (!multiSelectMode) selectedClipIndices = emptySet()
+                                notice = if (multiSelectMode) "Selección múltiple activada. Toca o mantén pulsados clips para seleccionarlos." else "Selección múltiple desactivada."
+                            }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                                Text(if (multiSelectMode) "Terminar selección" else "Selección múltiple", fontSize = 10.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                val target = clips.getOrNull(selectedClipIndex)
+                                if (target != null) {
+                                    undoClips = clips.toList()
+                                    undoSelectedClipIndex = selectedClipIndex
+                                    val updated = clips.toMutableList()
+                                    updated.add(selectedClipIndex + 1, target.copy(id = nextClipId))
+                                    nextClipId++
+                                    clips = updated
+                                    loadPlaylist(updated, selectedClipIndex + 1, 0L)
+                                    notice = "Clip duplicado."
+                                }
+                            }, enabled = clips.isNotEmpty(), modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                                Text("Duplicar", fontSize = 10.sp)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = {
+                                val i = selectedClipIndex
+                                val clip = clips.getOrNull(i)
+                                if (clip != null && currentPosition > clip.startMs + 250L && currentPosition < clip.endMs - 250L) {
+                                    undoClips = clips.toList()
+                                    undoSelectedClipIndex = i
+                                    val updated = clips.toMutableList()
+                                    updated[i] = clip.copy(endMs = currentPosition)
+                                    clips = updated
+                                    loadPlaylist(updated, i, (currentPosition - clip.startMs).coerceAtLeast(0L))
+                                    notice = "Se recortó el final del clip hasta el cabezal."
+                                } else notice = "Coloca el cabezal dentro del clip para recortar su final."
+                            }, enabled = clips.isNotEmpty(), modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                                Text("Cortar final aquí", fontSize = 9.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                val i = selectedClipIndex
+                                val clip = clips.getOrNull(i)
+                                if (clip != null && currentPosition > clip.startMs + 250L && currentPosition < clip.endMs - 250L) {
+                                    undoClips = clips.toList()
+                                    undoSelectedClipIndex = i
+                                    val updated = clips.toMutableList()
+                                    updated[i] = clip.copy(startMs = currentPosition)
+                                    clips = updated
+                                    loadPlaylist(updated, i, 0L)
+                                    notice = "Se recortó el inicio del clip desde el cabezal."
+                                } else notice = "Coloca el cabezal dentro del clip para recortar su inicio."
+                            }, enabled = clips.isNotEmpty(), modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                                Text("Cortar inicio aquí", fontSize = 9.sp)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = {
+                                val i = selectedClipIndex
+                                if (i in 0 until clips.lastIndex) {
+                                    val left = clips[i]
+                                    val right = clips[i + 1]
+                                    if (left.endMs == right.startMs) {
+                                        undoClips = clips.toList()
+                                        undoSelectedClipIndex = i
+                                        val updated = clips.toMutableList()
+                                        updated[i] = left.copy(endMs = right.endMs)
+                                        updated.removeAt(i + 1)
+                                        clips = updated
+                                        clipTransitions = clipTransitions.filterNot { it.leftClipId == left.id && it.rightClipId == right.id }
+                                        loadPlaylist(updated, i, (currentPosition - left.startMs).coerceIn(0L, left.endMs - left.startMs))
+                                        notice = "Los dos segmentos contiguos se combinaron."
+                                    } else notice = "Solo se pueden combinar clips consecutivos contiguos en el vídeo original."
+                                } else notice = "Selecciona un clip que tenga otro a su derecha."
+                            }, enabled = selectedClipIndex in 0 until clips.lastIndex, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                                Text("Combinar siguiente", fontSize = 9.sp)
+                            }
+                            OutlinedButton(onClick = {
+                                val indices = selectedClipIndices.filter { it in clips.indices }.sorted()
+                                if (indices.isNotEmpty() && indices.size < clips.size) {
+                                    undoClips = clips.toList()
+                                    undoSelectedClipIndex = selectedClipIndex
+                                    val updated = clips.filterIndexed { index, _ -> index !in indices }
+                                    clips = updated
+                                    selectedClipIndex = selectedClipIndex.coerceAtMost(updated.lastIndex)
+                                    selectedClipIndices = emptySet()
+                                    multiSelectMode = false
+                                    loadPlaylist(updated, selectedClipIndex, 0L)
+                                    notice = "${indices.size} clip(s) eliminados."
+                                } else notice = "Selecciona varios clips; debe quedar al menos uno."
+                            }, enabled = selectedClipIndices.isNotEmpty() && selectedClipIndices.size < clips.size, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                                Text("Eliminar selección", fontSize = 9.sp)
+                            }
+                        }
+                        if (multiSelectMode) Text("${selectedClipIndices.size} clip(s) seleccionados · toca otros clips para añadirlos.", color = AccentColor, fontSize = 9.sp)
+                        OutlinedButton(onClick = {
+                            val clip = clips.getOrNull(selectedClipIndex)
+                            if (clip != null && clip.endMs - clip.startMs >= 900L) {
+                                undoClips = clips.toList()
+                                undoSelectedClipIndex = selectedClipIndex
+                                val duration = clip.endMs - clip.startMs
+                                val a = clip.startMs + duration / 3L
+                                val b = clip.startMs + duration * 2L / 3L
+                                val updated = clips.toMutableList()
+                                updated.removeAt(selectedClipIndex)
+                                updated.add(selectedClipIndex, clip.copy(id = nextClipId + 2, startMs = b, speed = 2f))
+                                updated.add(selectedClipIndex, clip.copy(id = nextClipId + 1, startMs = a, endMs = b, speed = 0.5f))
+                                updated.add(selectedClipIndex, clip.copy(endMs = a, speed = 1f))
+                                nextClipId += 3
+                                clips = updated
+                                loadPlaylist(updated, selectedClipIndex, 0L)
+                                notice = "Curva de velocidad aplicada: normal, lenta y rápida. Ajusta cada tramo por separado."
+                            } else notice = "El clip debe durar al menos 0.9 segundos para crear una curva."
+                        }, enabled = clips.getOrNull(selectedClipIndex)?.let { it.endMs - it.startMs >= 900L } == true, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 5.dp)) {
+                            Text("Curva de velocidad · normal → lenta → rápida", fontSize = 10.sp)
+                        }
                 val speedClip = clips.getOrNull(selectedClipIndex)
                 if (speedClip != null) {
                     Text("VELOCIDAD DEL CLIP · ${String.format(Locale.US, "%.2f", speedClip.speed)}×", color = AccentColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
